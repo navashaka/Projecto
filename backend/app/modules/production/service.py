@@ -22,7 +22,7 @@ class ProductionService:
         ).filter(Production.id == production_id).first()
 
     @staticmethod
-    def create(db: Session, payload):
+    def create(db: Session, payload, *, commit: bool = True):
         data = payload.model_dump()
         input_items = data.pop("input_items", [])
 
@@ -32,7 +32,10 @@ class ProductionService:
         ]
 
         db.add(record)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         db.refresh(record)
         return record
 
@@ -59,7 +62,7 @@ class ProductionService:
         db.commit()
 
     @staticmethod
-    def create_entry(db: Session, payload):
+    def create_entry(db: Session, payload, *, commit: bool = True):
         data = payload.model_dump()
         consumption = data.pop("consumption", [])
 
@@ -73,7 +76,10 @@ class ProductionService:
         ]
 
         db.add(record)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         db.refresh(record)
         return record
 

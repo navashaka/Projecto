@@ -34,14 +34,23 @@ class PurchaseRepository:
         return db.query(model).filter(model.id == record_id).first()
 
     @staticmethod
-    def create(db: Session, record: PurchaseModel) -> PurchaseModel:
+    def create(
+        db: Session,
+        record: PurchaseModel,
+        *,
+        commit: bool = True,
+    ) -> PurchaseModel:
         try:
             db.add(record)
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
             db.refresh(record)
             return record
         except Exception:
-            db.rollback()
+            if commit:
+                db.rollback()
             raise
 
     @staticmethod

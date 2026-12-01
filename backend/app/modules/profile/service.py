@@ -12,8 +12,10 @@ class ProfileService:
         db: Session,
         model: type[Base],
         payload: BaseModel,
+        *,
+        commit: bool = True,
     ) -> Base:
-        return ProfileRepository.create(db, model, payload)
+        return ProfileRepository.create(db, model, payload, commit=commit)
 
     @staticmethod
     def get_all(db: Session, model: type[Base]) -> list[Base]:

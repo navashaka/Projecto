@@ -238,6 +238,14 @@ def _table_rows(model, parent_key: str, parent_id: int, db: Session) -> list[dic
     ]
 
 
+def _finish_create(db: Session, record, *, commit: bool) -> None:
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    db.refresh(record)
+
+
 def _validate_note_lines(db: Session, values: dict[str, Any]) -> None:
     inventory_related = values["inventory_related"]
     lines = values["items"] if inventory_related else values["accounts"]
@@ -295,7 +303,15 @@ def _read_note(
     return header
 
 
-def _create_note(db: Session, model, item_model, account_model, values: dict[str, Any]):
+def _create_note(
+    db: Session,
+    model,
+    item_model,
+    account_model,
+    values: dict[str, Any],
+    *,
+    commit: bool,
+):
     _validate_note_lines(db, values)
     items = values.pop("items", [])
     accounts = values.pop("accounts", [])
@@ -307,8 +323,7 @@ def _create_note(db: Session, model, item_model, account_model, values: dict[str
     child_values = items if record.inventory_related else accounts
     for line in child_values:
         db.add(child_model(**{**line, parent_key: record.id}))
-    db.commit()
-    db.refresh(record)
+    _finish_create(db, record, commit=commit)
     parent_key = "credit_note_id" if record.__tablename__ == "gl_credit_notes" else "debit_note_id"
     return _read_note(record, item_model, account_model, parent_key, db)
 
@@ -363,7 +378,7 @@ def _read_journal(record, db: Session) -> dict[str, Any]:
     }
 
 
-def _create_journal(db: Session, values: dict[str, Any]):
+def _create_journal(db: Session, values: dict[str, Any], *, commit: bool):
     items = values.pop("items")
     _validate_journal_items(db, items, values["total"])
     record = JournalEntry(**values)
@@ -371,8 +386,7 @@ def _create_journal(db: Session, values: dict[str, Any]):
     db.flush()
     for item in items:
         db.add(JournalEntryItem(**{**item, "voucher_id": record.id}))
-    db.commit()
-    db.refresh(record)
+    _finish_create(db, record, commit=commit)
     return _read_journal(record, db)
 
 
@@ -430,12 +444,16 @@ def delete_record(db: Session, operation) -> None:
         raise _http_database_error(error) from error
 
 
-def create_contra(db: Session, values: dict[str, Any]):
+def create_contra(
+    db: Session,
+    values: dict[str, Any],
+    *,
+    commit: bool = True,
+):
     _validate_contra(db, values)
     record = ContraEntry(**values)
     db.add(record)
-    db.commit()
-    db.refresh(record)
+    _finish_create(db, record, commit=commit)
     return record
 
 
@@ -450,24 +468,43 @@ def update_contra(db: Session, record: ContraEntry, values: dict[str, Any]):
     return record
 
 
-def create_journal(db: Session, values: dict[str, Any]):
-    return _create_journal(db, values)
+def create_journal(
+    db: Session,
+    values: dict[str, Any],
+    *,
+    commit: bool = True,
+):
+    return _create_journal(db, values, commit=commit)
 
 
 def update_journal(db: Session, record: JournalEntry, values: dict[str, Any]):
     return _update_journal(db, record, values)
 
 
-def create_credit_note(db: Session, values: dict[str, Any]):
-    return _create_note(db, CreditNote, CreditNoteItem, CreditNoteAccount, values)
+def create_credit_note(
+    db: Session,
+    values: dict[str, Any],
+    *,
+    commit: bool = True,
+):
+    return _create_note(
+        db, CreditNote, CreditNoteItem, CreditNoteAccount, values, commit=commit
+    )
 
 
 def update_credit_note(db: Session, record: CreditNote, values: dict[str, Any]):
     return _update_note(db, record, CreditNoteItem, CreditNoteAccount, values)
 
 
-def create_debit_note(db: Session, values: dict[str, Any]):
-    return _create_note(db, DebitNote, DebitNoteItem, DebitNoteAccount, values)
+def create_debit_note(
+    db: Session,
+    values: dict[str, Any],
+    *,
+    commit: bool = True,
+):
+    return _create_note(
+        db, DebitNote, DebitNoteItem, DebitNoteAccount, values, commit=commit
+    )
 
 
 def update_debit_note(db: Session, record: DebitNote, values: dict[str, Any]):

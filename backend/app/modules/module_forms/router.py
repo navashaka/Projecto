@@ -200,9 +200,11 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "shipToState": "ship_to_state",
                 "shipToCountry": "ship_to_country",
                 "shipToPin": "ship_to_pin",
+                "shipToGstin": "ship_to_gstn",
                 "contactPerson": "contact_person_name",
                 "msmestatus": "msme_status",
                 "msmeNumber": "msme_no",
+                "MSMEDetails": "msme_details",
                 "Activity": "activity",
             },
             children=("ar_customer_bank_accounts", "customer_id", {
@@ -289,6 +291,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "proformaInvoiceNumber": "proforma_invoice_id",
                 "quotationNumber": "quotation_id",
                 "orderby": "order_by",
+                "ASM": "asm",
                 "dueDate": "due_date",
                 "amountDue": "total",
                 "consignee": "consignee_customer_id",
@@ -899,38 +902,58 @@ def get_form_record(module: str, resource: str, record_id: int, db: Session = De
     return _read_record(dict(record), config, db)
 
 
-@router.post("/{module}/{resource}", status_code=status.HTTP_201_CREATED)
-def create_form_record(module: str, resource: str, request: FormWrite, db: Session = Depends(get_db)):
+def create_form_record_in_session(
+    module: str,
+    resource: str,
+    payload: dict[str, Any],
+    db: Session,
+    *,
+    commit: bool = True,
+) -> dict[str, Any]:
     config = _config(module, resource)
     table = _table(config.table, db.get_bind())
-    try:
-        values, _ = _db_values(request.payload, config, table, db)
-        if resource in ("fixed-assets", "tax-applicability"):
-            account_id = request.payload.get("accountId")
-            if account_id in (None, ""):
-                raise ValueError("Select an existing GL account")
-            existing = db.execute(select(table).where(table.c.id == int(account_id))).mappings().one_or_none()
-            if existing is None:
-                raise ValueError("Selected GL account does not exist")
-            if resource == "tax-applicability":
-                _validate_tax_applicability(values, dict(existing), request.payload)
-                if values.get("form_payload"):
-                    values["form_payload"] = {
-                        **(existing.get("form_payload") or {}),
-                        **values["form_payload"],
-                    }
-            if values.get("form_payload") == {}:
-                values.pop("form_payload")
-            db.execute(update(table).where(table.c.id == int(account_id)).values(**values))
-            record = db.execute(select(table).where(table.c.id == int(account_id))).mappings().one()
-            db.commit()
-            return _read_record(dict(record), config, db)
+    values, _ = _db_values(payload, config, table, db)
+    if resource in ("fixed-assets", "tax-applicability"):
+        account_id = payload.get("accountId")
+        if account_id in (None, ""):
+            raise ValueError("Select an existing GL account")
+        existing = db.execute(
+            select(table).where(table.c.id == int(account_id))
+        ).mappings().one_or_none()
+        if existing is None:
+            raise ValueError("Selected GL account does not exist")
+        if resource == "tax-applicability":
+            _validate_tax_applicability(values, dict(existing), payload)
+            if values.get("form_payload"):
+                values["form_payload"] = {
+                    **(existing.get("form_payload") or {}),
+                    **values["form_payload"],
+                }
+        if values.get("form_payload") == {}:
+            values.pop("form_payload")
+        db.execute(update(table).where(table.c.id == int(account_id)).values(**values))
+        record = db.execute(
+            select(table).where(table.c.id == int(account_id))
+        ).mappings().one()
+    else:
         _validate_required(table, values)
         result = db.execute(insert(table).values(**values).returning(table))
         record = dict(result.mappings().one())
-        _insert_children(request.payload, config, record["id"], db)
+        _insert_children(payload, config, record["id"], db)
+
+    if commit:
         db.commit()
-        return _read_record(record, config, db)
+    else:
+        db.flush()
+    return _read_record(dict(record), config, db)
+
+
+@router.post("/{module}/{resource}", status_code=status.HTTP_201_CREATED)
+def create_form_record(module: str, resource: str, request: FormWrite, db: Session = Depends(get_db)):
+    try:
+        return create_form_record_in_session(
+            module, resource, request.payload, db
+        )
     except HTTPException as error:
         _rollback_as_http_error(db, error)
     except (ValueError, InvalidOperation, IntegrityError, SQLAlchemyError) as error:

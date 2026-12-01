@@ -15,15 +15,21 @@ class ProfileRepository:
         db: Session,
         model: type[ProfileRecord],
         payload: BaseModel,
+        *,
+        commit: bool = True,
     ) -> ProfileRecord:
         try:
             record = model(**payload.model_dump(exclude_unset=True))
             db.add(record)
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
             db.refresh(record)
             return record
         except Exception:
-            db.rollback()
+            if commit:
+                db.rollback()
             raise
 
     @staticmethod

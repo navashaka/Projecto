@@ -1,40 +1,33 @@
 import { useState } from 'react'
 import * as XLSX from '@e965/xlsx'
 import {
-  createHRFormRecord,
   getHRFormRecords,
   getUserEnquiries,
-  submitUserEnquiry
+  normalizeUserEnquiryPayload
 } from '../../actions/dbActions'
 import {
-  createBankRecord,
-  deleteBankRecord,
   getBankRecords,
   type BankResource
 } from '../bank/api'
 import {
-  createGLTransaction,
   getGLTransactions,
   type GLTransactionResource
 } from '../gl/glTransactionsApi'
 import {
-  createModuleFormRecord,
   getModuleFormRecords,
   getModuleFormResource
 } from '../moduleFormsApi'
 import {
-  createProduction,
-  createProductionEntry,
   getProductionEntries,
   getProductions
 } from '../production/api'
-import { createProfile, getProfiles } from '../profile/api'
+import { getProfiles } from '../profile/api'
 import {
-  createPurchaseRecord,
   getPurchaseRecords,
   type PurchaseFormType
 } from '../purchase/api'
 import type { ModuleId } from '../types'
+import { submitBulkUpload, type BulkUploadRow } from '../bulkUploadApi'
 import ModulePageFrame from './ModulePageFrame'
 import {
   templateForms,
@@ -194,6 +187,19 @@ const requiredNumber = (row: ImportRow, field: string) => {
   return numberFrom(row, field)
 }
 
+const employeeAddress = (row: ImportRow) =>
+  [
+    row.streetNumber,
+    row.streetName,
+    row.city,
+    row.state,
+    row.country,
+    row.zipCode
+  ]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value))
+    .join(', ')
+
 const jsonObjectArray = (row: ImportRow, field: string) => {
   let value: unknown
   try {
@@ -208,6 +214,60 @@ const jsonObjectArray = (row: ImportRow, field: string) => {
     throw new Error(`${field} must contain a JSON array of objects.`)
   }
   return value as Record<string, unknown>[]
+}
+
+const travellingAdvanceDetails = (row: ImportRow) => {
+  for (const field of [
+    'employee_code',
+    'employee_name',
+    'from_date',
+    'to_date',
+    'place_to_be_visited',
+    'purpose_of_visit'
+  ]) {
+    if (!row[field]?.trim()) throw new Error(`${field} is required.`)
+  }
+
+  const budgetItems = jsonObjectArray(row, 'budget_items').map((item) => {
+    if (
+      Object.keys(item).length !== 2 ||
+      !Object.hasOwn(item, 'type_of_budget') ||
+      !Object.hasOwn(item, 'amount') ||
+      typeof item.type_of_budget !== 'string' ||
+      !item.type_of_budget.trim() ||
+      typeof item.amount === 'boolean' ||
+      !Number.isFinite(Number(item.amount)) ||
+      Number(item.amount) < 0
+    ) {
+      throw new Error('Each budget item needs a type and non-negative amount.')
+    }
+    return {
+      type_of_budget: item.type_of_budget.trim(),
+      amount: Number(item.amount)
+    }
+  })
+
+  if (!budgetItems.length) throw new Error('At least one budget item is required.')
+
+  const otherExpenseAmount = numberFrom(row, 'other_expense_amount')
+  if (otherExpenseAmount < 0) {
+    throw new Error('other_expense_amount must be a non-negative number.')
+  }
+
+  const totalAdvance = Math.round(
+    (budgetItems.reduce((sum, item) => sum + item.amount, 0) +
+      otherExpenseAmount +
+      Number.EPSILON) *
+      100
+  ) / 100
+
+  return {
+    budget_items: budgetItems,
+    other_expense_amount: otherExpenseAmount,
+    total_advance: totalAdvance,
+    total_advance_words:
+      totalAdvance === 0 ? 'Zero Rupees Only' : rupeesInWords(totalAdvance)
+  }
 }
 
 const toSnakeCase = (value: string) =>
@@ -240,7 +300,7 @@ const rupeesInWords = (value: number) => {
     }
   }
   const paise = Math.round((value - whole) * 100)
-  return `${parts.join(' ')} Rupees${paise ? ` and ${belowThousand(paise)} Paise` : ''} Only`
+  return `${parts.join(' ') || 'Zero'} Rupees${paise ? ` and ${belowThousand(paise)} Paise` : ''} Only`
 }
 
 /**
@@ -253,9 +313,11 @@ const validateImportRow = async (
   row: ImportRow
 ) => {
   if (module === 'gl' && form.id === 'cheque-range') {
-    throw new Error(
-      'Cheque images cannot be imported from an Excel cell. Create this record from the form and upload its image there.'
-    )
+    if (row.chequeImage?.trim()) {
+      throw new Error(
+        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Cheque Range form.'
+      )
+    }
   }
 
   if (module === 'hr') {
@@ -272,8 +334,10 @@ const validateImportRow = async (
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
 
     if (form.id === 'travelling-advance') {
-      jsonObjectArray(row, 'budget_items')
-      numberFrom(row, 'other_expense_amount')
+      travellingAdvanceDetails(row)
+    }
+    if (form.id === 'employees' && !employeeAddress(row)) {
+      throw new Error('address is required.')
     }
     return
   }
@@ -422,10 +486,17 @@ const validateImportRow = async (
   if (!resource) throw new Error(`Import is not configured for ${form.title}.`)
 }
 
-const createBankRow = async (form: TemplateForm, row: ImportRow) => {
+const prepareBankRow = async (
+  form: TemplateForm,
+  row: ImportRow
+): Promise<BulkUploadRow> => {
   if (form.targetResource && form.targetModule) {
-    await createModuleFormRecord(form.targetModule, form.targetResource, row)
-    return
+    return {
+      operation: 'module-form',
+      module: form.targetModule,
+      resource: form.targetResource,
+      payload: row
+    }
   }
 
   const resource = bankResources[form.id]
@@ -495,42 +566,39 @@ const createBankRow = async (form: TemplateForm, row: ImportRow) => {
   }
 
   if (!isTransaction) {
-    await createBankRecord(resource, payload)
-    return
+    return { operation: 'bank-record', resource, payload }
   }
 
-  const parent = await createBankRecord(resource, payload)
-  const itemResource: BankResource = resource === 'receipts' ? 'receipt-items' : 'payment-items'
-  const itemPayload = resource === 'receipts'
+  const linePayload = resource === 'receipts'
     ? {
-        receipt_id: parent.id,
         payer_gl_account: row.payerGLAccount,
         bill_reference: row.billReference || null,
         credit_amount: requiredNumber(row, 'creditAmount')
       }
     : {
-        payment_id: parent.id,
         recipient_gl_account: row.recipientGLAccount,
         bill_reference: row.billReference || null,
         debit_amount: requiredNumber(row, 'debitAmount')
       }
-  try {
-    await createBankRecord(itemResource, itemPayload)
-  } catch (error) {
-    try {
-      await deleteBankRecord(resource, parent.id)
-    } catch {
-      throw new Error('The transaction line failed and its incomplete parent record could not be removed.')
-    }
-    throw error
+  return {
+    operation: 'bank-transaction',
+    resource,
+    payload,
+    line_payload: linePayload
   }
 }
 
-const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) => {
+const prepareRow = async (
+  module: ModuleId,
+  form: TemplateForm,
+  row: ImportRow
+): Promise<BulkUploadRow> => {
   if (module === 'gl' && form.id === 'cheque-range') {
-    throw new Error(
-      'Cheque images cannot be imported from an Excel cell. Create this record from the form and upload its image there.'
-    )
+    if (row.chequeImage?.trim()) {
+      throw new Error(
+        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Cheque Range form.'
+      )
+    }
   }
 
   if (module === 'hr') {
@@ -540,37 +608,49 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
           'Candidate document attachments cannot be embedded in Excel. Import the row without document values, then add files from the Candidate Enquiry form.'
         )
       }
-      await submitUserEnquiry(row)
-      return
+      return {
+        operation: 'candidate-enquiry',
+        payload: normalizeUserEnquiryPayload(row)
+      }
     }
     const formType = hrFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
     const payload: Record<string, unknown> = { ...row }
-    if (form.id === 'travelling-advance') {
-      payload.budget_items = jsonObjectArray(row, 'budget_items')
-      payload.other_expense_amount = numberFrom(row, 'other_expense_amount')
+    if (form.id === 'employees') {
+      payload.address = employeeAddress(row)
+      for (const field of [
+        'streetNumber',
+        'streetName',
+        'city',
+        'state',
+        'country',
+        'zipCode'
+      ]) {
+        delete payload[field]
+      }
+    } else if (form.id === 'travelling-advance') {
+      Object.assign(payload, travellingAdvanceDetails(row))
     }
-    await createHRFormRecord(formType, payload)
-    return
+    return { operation: 'hr-form', resource: formType, payload }
   }
 
   if (module === 'purchase') {
     const formType = purchaseFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
-    await createPurchaseRecord(formType, row)
-    return
+    return { operation: 'purchase-form', resource: formType, payload: row }
   }
 
   if (module === 'bank') {
-    await createBankRow(form, row)
-    return
+    return prepareBankRow(form, row)
   }
 
   if (module === 'profile') {
-    await createProfile(Object.fromEntries(
-      Object.entries(row).map(([key, value]) => [toSnakeCase(key), value || null])
-    ))
-    return
+    return {
+      operation: 'profile',
+      payload: Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [toSnakeCase(key), value || null])
+      )
+    }
   }
 
   if (module === 'production' && form.id === 'production-output-product') {
@@ -578,14 +658,16 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
       .map((key) => row[key]?.trim())
       .filter((name): name is string => Boolean(name))
       .map((input_item_name) => ({ input_item_name }))
-    await createProduction({
-      output_product_name: row.outputProductName,
-      uom: row.uom || null,
-      hsn: row.hsn || null,
-      cost_element: row.costElement || null,
-      input_items: inputItems
-    })
-    return
+    return {
+      operation: 'production-product',
+      payload: {
+        output_product_name: row.outputProductName,
+        uom: row.uom || null,
+        hsn: row.hsn || null,
+        cost_element: row.costElement || null,
+        input_items: inputItems
+      }
+    }
   }
 
   if (module === 'production' && form.id === 'production-entry') {
@@ -598,17 +680,19 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
     if (consumed > 0 && !inputName) {
       throw new Error('The selected output product has no input item to consume.')
     }
-    await createProductionEntry({
-      production_id: product.id,
-      production_date: row.productionDate,
-      shift_a: requiredNumber(row, 'shiftA'),
-      shift_b: requiredNumber(row, 'shiftB'),
-      shift_c: requiredNumber(row, 'shiftC'),
-      consumption: consumed > 0 && inputName
-        ? [{ input_item_name: inputName, qty_consumed: consumed }]
-        : []
-    })
-    return
+    return {
+      operation: 'production-entry',
+      payload: {
+        production_id: product.id,
+        production_date: row.productionDate,
+        shift_a: requiredNumber(row, 'shiftA'),
+        shift_b: requiredNumber(row, 'shiftB'),
+        shift_c: requiredNumber(row, 'shiftC'),
+        consumption: consumed > 0 && inputName
+          ? [{ input_item_name: inputName, qty_consumed: consumed }]
+          : []
+      }
+    }
   }
 
   if (module === 'gl' && glTransactionResources[form.id]) {
@@ -620,14 +704,17 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
         row.bankCashAccount1 === row.bankCashAccount2 || debit !== credit) {
         throw new Error('Select different accounts and equal debit/credit amounts.')
       }
-      await createGLTransaction(resource, {
-        bank_cash_account_1: row.bankCashAccount1,
-        bank_cash_account_2: row.bankCashAccount2,
-        debit_amount: debit,
-        credit_amount: credit,
-        total: debit
-      })
-      return
+      return {
+        operation: 'gl-transaction',
+        resource,
+        payload: {
+          bank_cash_account_1: row.bankCashAccount1,
+          bank_cash_account_2: row.bankCashAccount2,
+          debit_amount: debit,
+          credit_amount: credit,
+          total: debit
+        }
+      }
     }
     if (form.id === 'journal') {
       const items = jsonObjectArray(row, 'items').map((item) => ({
@@ -641,8 +728,11 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
       if (items.length < 2 || debit <= 0 || debit !== credit) {
         throw new Error('Journal lines need a positive, balanced debit and credit total.')
       }
-      await createGLTransaction(resource, { date: row.date, total: debit, items })
-      return
+      return {
+        operation: 'gl-transaction',
+        resource,
+        payload: { date: row.date, total: debit, items }
+      }
     }
 
     const creditNote = form.id === 'credit-note'
@@ -658,24 +748,27 @@ const createRow = async (module: ModuleId, form: TemplateForm, row: ImportRow) =
     if (!Number.isFinite(total) || total <= 0) {
       throw new Error('The note needs detail lines with a total greater than zero.')
     }
-    await createGLTransaction(resource, {
-      [creditNote ? 'credit_note_number' : 'debit_note_number']:
-        row[creditNote ? 'creditNoteNumber' : 'debitNoteNumber'],
-      date: row.date,
-      party_name: row.partyName,
-      inventory_related: inventoryRelated,
-      total,
-      rupees_in_words: rupeesInWords(total),
-      items,
-      accounts
-    })
-    return
+    return {
+      operation: 'gl-transaction',
+      resource,
+      payload: {
+        [creditNote ? 'credit_note_number' : 'debit_note_number']:
+          row[creditNote ? 'creditNoteNumber' : 'debitNoteNumber'],
+        date: row.date,
+        party_name: row.partyName,
+        inventory_related: inventoryRelated,
+        total,
+        rupees_in_words: rupeesInWords(total),
+        items,
+        accounts
+      }
+    }
   }
 
   const targetModule = form.targetModule ?? module
   const resource = form.targetResource ?? getModuleFormResource(targetModule, form.title)
   if (!resource) throw new Error(`Import is not configured for ${form.title}.`)
-  await createModuleFormRecord(targetModule, resource, row)
+  return { operation: 'module-form', module: targetModule, resource, payload: row }
 }
 
 const downloadTemplate = (module: ModuleId, form: TemplateForm) => {
@@ -774,14 +867,16 @@ const TempUploadDownload = ({ module }: Props) => {
       if (!dataRows.length) throw new Error('The worksheet contains no data rows.')
       if (dataRows.length > 500) throw new Error('Upload up to 500 records at a time.')
 
-      // STEP 1: Validate every row before saving any record.
+      // Prepare every row before the server starts its all-or-nothing transaction.
       const failures: string[] = []
+      const preparedRows: BulkUploadRow[] = []
 
       for (let index = 0; index < dataRows.length; index += 1) {
         setProgress(`Validating row ${index + 1} of ${dataRows.length}…`)
 
         try {
           await validateImportRow(module, selectedForm, dataRows[index])
+          preparedRows.push(await prepareRow(module, selectedForm, dataRows[index]))
         } catch (rowError) {
           failures.push(
             `Row ${index + 2}: ${
@@ -800,28 +895,10 @@ const TempUploadDownload = ({ module }: Props) => {
         return
       }
 
-      // STEP 2: Save only when all rows pass validation.
-      let imported = 0
-
-      for (let index = 0; index < dataRows.length; index += 1) {
-        setProgress(`Importing row ${index + 1} of ${dataRows.length}…`)
-
-        try {
-          await createRow(module, selectedForm, dataRows[index])
-          imported += 1
-        } catch (rowError) {
-          setProgress('')
-          setError(
-            `Saving failed at row ${index + 2}. ${imported} rows were saved before this error. ${
-              rowError instanceof Error ? rowError.message : 'Import failed.'
-            }`
-          )
-          return
-        }
-      }
-
+      setProgress(`Saving ${preparedRows.length} rows atomically…`)
+      const uploadResult = await submitBulkUpload(preparedRows)
       setProgress('')
-      setResult(`Successfully imported ${imported} rows.`)
+      setResult(`Successfully imported ${uploadResult.count} rows.`)
     } catch (importError) {
       setError(
         importError instanceof Error

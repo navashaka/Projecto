@@ -1,0 +1,260 @@
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db
+from app.hr.forms.models import HRFormRecord
+from app.hr.forms.router import _validate_payload
+from app.hr.recruitment.models import UserEnquiry
+from app.hr.recruitment.schemas import UserEnquiryCreate
+from app.hr.recruitment.service import UserEnquiryService
+from app.modules.bank.models import (
+    BankBook,
+    BankPassbook,
+    BankPayment,
+    BankPaymentItem,
+    BankReceipt,
+    BankReceiptItem,
+    BankReconciliation,
+)
+from app.modules.bank.schemas import (
+    BankBookCreate,
+    BankPassbookCreate,
+    BankPaymentCreate,
+    BankPaymentItemCreate,
+    BankReceiptCreate,
+    BankReceiptItemCreate,
+    BankReconciliationCreate,
+)
+from app.modules.bank.service import BankService
+from app.modules.gl import service as gl_service
+from app.modules.gl.schemas import (
+    ContraEntryCreate,
+    CreditNoteCreate,
+    DebitNoteCreate,
+    JournalEntryCreate,
+)
+from app.modules.module_forms.router import create_form_record_in_session
+from app.modules.production import schemas as production_schemas
+from app.modules.production.service import ProductionService
+from app.modules.profile.models import Profile
+from app.modules.profile.schemas import ProfileCreate
+from app.modules.profile.service import ProfileService
+from app.schemas.purchase import PurchaseFormWrite
+from app.services.purchase_service import (
+    PurchaseService,
+    PurchaseValidationError,
+)
+
+router = APIRouter(prefix="/bulk-upload", tags=["bulk-upload"])
+
+BulkOperation = Literal[
+    "candidate-enquiry",
+    "hr-form",
+    "purchase-form",
+    "module-form",
+    "bank-record",
+    "bank-transaction",
+    "gl-transaction",
+    "production-product",
+    "production-entry",
+    "profile",
+]
+
+
+class BulkUploadRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation: BulkOperation
+    resource: str | None = None
+    module: str | None = None
+    payload: dict[str, Any]
+    line_payload: dict[str, Any] | None = None
+
+
+class BulkUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[BulkUploadRow] = Field(min_length=1, max_length=500)
+
+
+class BulkUploadResponse(BaseModel):
+    count: int
+
+
+BANK_RECORDS: dict[str, tuple[type, type[BaseModel]]] = {
+    "passbooks": (BankPassbook, BankPassbookCreate),
+    "books": (BankBook, BankBookCreate),
+    "reconciliations": (BankReconciliation, BankReconciliationCreate),
+}
+BANK_TRANSACTIONS: dict[str, tuple[type, type[BaseModel], type, type[BaseModel], str]] = {
+    "receipts": (
+        BankReceipt,
+        BankReceiptCreate,
+        BankReceiptItem,
+        BankReceiptItemCreate,
+        "receipt_id",
+    ),
+    "payments": (
+        BankPayment,
+        BankPaymentCreate,
+        BankPaymentItem,
+        BankPaymentItemCreate,
+        "payment_id",
+    ),
+}
+GL_CREATORS: dict[str, tuple[type[BaseModel], Any]] = {
+    "contra-entries": (ContraEntryCreate, gl_service.create_contra),
+    "journal-entries": (JournalEntryCreate, gl_service.create_journal),
+    "credit-notes": (CreditNoteCreate, gl_service.create_credit_note),
+    "debit-notes": (DebitNoteCreate, gl_service.create_debit_note),
+}
+
+
+def _required_resource(row: BulkUploadRow) -> str:
+    if not row.resource:
+        raise ValueError("A resource is required for this upload.")
+    return row.resource
+
+
+def _create_row(db: Session, row: BulkUploadRow) -> None:
+    if row.operation == "candidate-enquiry":
+        payload = UserEnquiryCreate.model_validate(row.payload)
+        UserEnquiryService.create_enquiry(db, payload, commit=False)
+        return
+
+    if row.operation == "hr-form":
+        form_type = _required_resource(row)
+        _validate_payload(form_type, row.payload)
+        db.add(HRFormRecord(form_type=form_type, payload=row.payload))
+        db.flush()
+        return
+
+    if row.operation == "purchase-form":
+        form_type = _required_resource(row)
+        try:
+            PurchaseService.model_for(form_type)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="Purchase form not found.") from error
+        PurchaseFormWrite.model_validate({"payload": row.payload})
+        PurchaseService.create(db, form_type, row.payload, commit=False)
+        return
+
+    if row.operation == "module-form":
+        module = row.module
+        if module not in {"ar", "gl", "inventory"}:
+            raise ValueError("Unsupported module-form module.")
+        create_form_record_in_session(
+            module, _required_resource(row), row.payload, db, commit=False
+        )
+        return
+
+    if row.operation == "bank-record":
+        resource = _required_resource(row)
+        mapping = BANK_RECORDS.get(resource)
+        if mapping is None:
+            raise HTTPException(status_code=404, detail="Bank bulk resource not found.")
+        model, create_schema = mapping
+        payload = create_schema.model_validate(row.payload)
+        BankService.create(db, model, payload, commit=False)
+        return
+
+    if row.operation == "bank-transaction":
+        resource = _required_resource(row)
+        mapping = BANK_TRANSACTIONS.get(resource)
+        if mapping is None or row.line_payload is None:
+            raise HTTPException(status_code=422, detail="Invalid bank transaction upload.")
+        parent_model, parent_schema, line_model, line_schema, foreign_key = mapping
+        parent = BankService.create(
+            db,
+            parent_model,
+            parent_schema.model_validate(row.payload),
+            commit=False,
+        )
+        line_payload = {**row.line_payload, foreign_key: parent.id}
+        BankService.create(
+            db,
+            line_model,
+            line_schema.model_validate(line_payload),
+            commit=False,
+        )
+        return
+
+    if row.operation == "gl-transaction":
+        resource = _required_resource(row)
+        mapping = GL_CREATORS.get(resource)
+        if mapping is None:
+            raise HTTPException(status_code=404, detail="GL bulk resource not found.")
+        create_schema, creator = mapping
+        payload = create_schema.model_validate(row.payload)
+        creator(db, payload.model_dump(), commit=False)
+        return
+
+    if row.operation == "production-product":
+        payload = production_schemas.ProductionCreate.model_validate(row.payload)
+        ProductionService.create(db, payload, commit=False)
+        return
+
+    if row.operation == "production-entry":
+        payload = production_schemas.ProductionEntryCreate.model_validate(row.payload)
+        ProductionService.create_entry(db, payload, commit=False)
+        return
+
+    if row.operation == "profile":
+        payload = ProfileCreate.model_validate(row.payload)
+        ProfileService.create(db, Profile, payload, commit=False)
+        return
+
+    raise HTTPException(status_code=422, detail="Unsupported bulk upload operation.")
+
+
+@router.post(
+    "/",
+    response_model=BulkUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_bulk_upload(
+    request: BulkUploadRequest,
+    db: Session = Depends(get_db),
+) -> BulkUploadResponse:
+    try:
+        with db.begin():
+            for index, row in enumerate(request.rows, start=2):
+                try:
+                    _create_row(db, row)
+                except HTTPException as error:
+                    raise HTTPException(
+                        status_code=error.status_code,
+                        detail=f"Row {index}: {error.detail}",
+                    ) from error
+                except (ValidationError, PurchaseValidationError, ValueError) as error:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Row {index}: {error}",
+                    ) from error
+                except IntegrityError as error:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Row {index} violates a database constraint or foreign-key relationship.",
+                    ) from error
+                except SQLAlchemyError as error:
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail=f"Database operation failed at row {index}.",
+                    ) from error
+    except HTTPException:
+        raise
+    except IntegrityError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Bulk upload violates a database constraint; no records were saved.",
+        ) from error
+    except SQLAlchemyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Bulk database operation failed; no records were saved.",
+        ) from error
+    return BulkUploadResponse(count=len(request.rows))

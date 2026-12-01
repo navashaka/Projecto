@@ -243,7 +243,13 @@ class PurchaseService:
         )
 
     @staticmethod
-    def create(db: Session, form_type: str, payload: dict[str, Any]):
+    def create(
+        db: Session,
+        form_type: str,
+        payload: dict[str, Any],
+        *,
+        commit: bool = True,
+    ):
         values = _validate_payload(form_type, payload)
 
         if form_type == "vendors":
@@ -340,7 +346,7 @@ class PurchaseService:
                 approved_by=values["approvedBy"],
             )
 
-        return PurchaseRepository.create(db, record)
+        return PurchaseRepository.create(db, record, commit=commit)
 
     @staticmethod
     def update(db: Session, form_type: str, record, payload: dict[str, Any]):

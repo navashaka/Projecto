@@ -10,15 +10,25 @@ BankRecord = TypeVar("BankRecord", bound=Base)
 
 class BankRepository:
     @staticmethod
-    def create(db: Session, model: type[BankRecord], payload: BaseModel) -> BankRecord:
+    def create(
+        db: Session,
+        model: type[BankRecord],
+        payload: BaseModel,
+        *,
+        commit: bool = True,
+    ) -> BankRecord:
         try:
             record = model(**payload.model_dump(exclude_unset=True))
             db.add(record)
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
             db.refresh(record)
             return record
         except Exception:
-            db.rollback()
+            if commit:
+                db.rollback()
             raise
 
     @staticmethod

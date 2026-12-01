@@ -7,9 +7,14 @@ from app.hr.recruitment.schemas import UserEnquiryCreate
 
 class UserEnquiryService:
     @staticmethod
-    def create_enquiry(db: Session, payload: UserEnquiryCreate) -> UserEnquiry:
+    def create_enquiry(
+        db: Session,
+        payload: UserEnquiryCreate,
+        *,
+        commit: bool = True,
+    ) -> UserEnquiry:
         enquiry = UserEnquiry(**payload.model_dump())
-        return UserEnquiryRepository.create(db, enquiry)
+        return UserEnquiryRepository.create(db, enquiry, commit=commit)
 
     @staticmethod
     def update_enquiry(

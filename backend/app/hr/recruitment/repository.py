@@ -7,9 +7,17 @@ from app.hr.recruitment.models import UserEnquiry
 
 class UserEnquiryRepository:
     @staticmethod
-    def create(db: Session, enquiry: UserEnquiry) -> UserEnquiry:
+    def create(
+        db: Session,
+        enquiry: UserEnquiry,
+        *,
+        commit: bool = True,
+    ) -> UserEnquiry:
         db.add(enquiry)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         db.refresh(enquiry)
         return enquiry
 

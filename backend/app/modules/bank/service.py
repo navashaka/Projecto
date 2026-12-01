@@ -7,8 +7,14 @@ from app.modules.bank.repository import BankRepository
 
 class BankService:
     @staticmethod
-    def create(db: Session, model: type[Base], payload: BaseModel) -> Base:
-        return BankRepository.create(db, model, payload)
+    def create(
+        db: Session,
+        model: type[Base],
+        payload: BaseModel,
+        *,
+        commit: bool = True,
+    ) -> Base:
+        return BankRepository.create(db, model, payload, commit=commit)
 
     @staticmethod
     def get_all(db: Session, model: type[Base]) -> list[Base]:
