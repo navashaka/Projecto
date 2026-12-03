@@ -1,4 +1,4 @@
-import UserEnquiryForm from '../../../components/auth/CustomerRegistrationForm'
+import UserEnquiryForm from './CustomerRegistrationForm'
 import ModuleDataPage from '../../shared/ModuleDataPage'
 
 export const CandidateEnquiryPage = () => <UserEnquiryForm />
