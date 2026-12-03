@@ -96,6 +96,16 @@ Each uses `GET /api/v1/hr/forms/{form_type}`, `POST /api/v1/hr/forms/{form_type}
 `PUT /api/v1/hr/forms/{form_type}/{record_id}`. These records are stored in the
 new `hr_form_records` table with their form fields retained in JSON.
 
+## Purchase form APIs
+
+The Purchase forms use the existing `purchase_vendor_creation`,
+`purchase_advance_requisition`, `purchase_quotation_comparison`, and
+`purchase_order` tables. Before deploying code that reads the Vendor bank and
+MSME fields, apply the additive migration
+`scripts/migrations/20261109_purchase_vendor_fields.sql` to the existing
+PostgreSQL database. Application startup uses `create_all`, which does not add
+columns to an existing table.
+
 ## Inventory, AR, and GL form APIs
 
 The Inventory, Accounts Receivable (AR), and General Ledger (GL) forms use

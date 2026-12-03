@@ -1,4 +1,4 @@
-import ModuleDataPage from '../../modules/shared/ModuleDataPage'
+import ModuleDataPage from '../../shared/ModuleDataPage'
 
 export const CandidateEnquiryForm = () => (
   <ModuleDataPage module="hr" title="Candidate Enquiry" fields={[

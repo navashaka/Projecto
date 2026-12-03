@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.api.deps import get_db
 from app.api.v1.bulk_upload import router
+from app.api.v1.purchases import router as purchases_router
 from app.hr.forms.router import FORM_RULES
 from app.hr.forms.models import HRFormRecord
 from app.hr.recruitment.models import UserEnquiry
@@ -228,6 +229,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
 
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
+        app.include_router(purchases_router, prefix="/api/v1")
         app.dependency_overrides[get_db] = test_db
         try:
             with TestClient(app) as client:
@@ -519,6 +521,59 @@ def test_hr_bulk_upload_persists_all_rows(client_and_session) -> None:
             "EMP-1",
             "EMP-2",
         ]
+
+
+def test_purchase_list_api_loads_each_resource(client_and_session) -> None:
+    client, sessions = client_and_session
+    with sessions() as db:
+        vendor = PurchaseVendor(
+            vendor_name="List API Vendor",
+            bank_name="Test Bank",
+            bank_details="Account",
+            msme_details="Registered",
+        )
+        db.add(vendor)
+        db.commit()
+        vendor_id = vendor.id
+
+    for resource in (
+        "vendors",
+        "advance-requisitions",
+        "quotation-comparisons",
+        "orders",
+    ):
+        response = client.get(f"/api/v1/purchases/{resource}")
+
+        assert response.status_code == 200, response.text
+        records = response.json()
+        if resource == "vendors":
+            assert records == [{
+                "id": vendor_id,
+                "form_type": "vendors",
+                "payload": {
+                    "vendorName": "List API Vendor",
+                    "email": "",
+                    "phone": "",
+                    "streetNumber": "",
+                    "streetName": "",
+                    "city": "",
+                    "state": "",
+                    "country": "",
+                    "zipcode": "",
+                    "pan": "",
+                    "gstin": "",
+                    "bankDetails": "Account",
+                    "bankName": "Test Bank",
+                    "accountNumber": "",
+                    "ifscCode": "",
+                    "msmeDetails": "Registered",
+                    "msmeStatus": "",
+                    "msmeNumber": "",
+                    "activity": "",
+                },
+            }]
+        else:
+            assert records == []
 
 
 def test_each_purchase_template_persists_through_bulk_upload(client_and_session) -> None:
