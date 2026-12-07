@@ -45,10 +45,15 @@ It stores fields for:
 - previous employment: repeatable company, designation, department, dates, salary, take-home pay, responsibilities, and documents
 - audit fields: created_at, updated_at, is_active
 
-Existing PostgreSQL databases must apply the additive migration at
-`scripts/migrations/20261109_candidate_enquiry_fields.sql` before running code
-that uses the added Candidate Enquiry columns. The migration preserves all
-existing columns and records.
+For an existing PostgreSQL database, run `alembic upgrade head` before starting
+the application. The additive Alembic revision
+`20261207_form_schema_columns` applies the Candidate Enquiry and vendor fields,
+Inventory address fields, and AR/GL/Inventory form-payload columns previously
+provided by the SQL scripts in `scripts/migrations`. It adds columns and
+constraints only; it does not drop tables or rewrite existing records.
+The subsequent revisions synchronize lagging serial ID sequences and align
+three generated inventory-number nullability constraints with their ORM
+models. They do not modify records.
 
 ## API endpoints
 
@@ -98,13 +103,11 @@ new `hr_form_records` table with their form fields retained in JSON.
 
 ## Inventory, AR, and GL form APIs
 
-The Inventory, Accounts Receivable (AR), and General Ledger (GL) forms use
-the existing PostgreSQL tables. Before deploying this version, apply the
-idempotent additive migration
-`scripts/migrations/20261111_module_form_payload.sql`. It adds JSONB payload
-columns for fields that do not have normalized columns, item-name columns for
-AR document lines, and customer foreign keys for invoice consignee selections.
-It does not drop or rewrite existing columns or records.
+The Inventory, Accounts Receivable (AR), and General Ledger (GL) forms use the
+existing PostgreSQL tables. Their JSONB payload columns, AR line item names,
+and invoice consignee foreign keys are applied by the additive Alembic revision
+described above. The original SQL migration remains in `scripts/migrations`
+for installations that still use the manual SQL workflow.
 
 All forms support the following routes:
 
@@ -193,7 +196,8 @@ Important: the password must match the actual local PostgreSQL user password. If
 ## Run locally
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -e ".[test]"
+python -m alembic upgrade head
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 

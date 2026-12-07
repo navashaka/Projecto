@@ -1,18 +1,32 @@
+import importlib
 import os
+from pathlib import Path
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import Table, engine_from_config, inspect, pool, text
 
 from app.core.database import Base
-from app.modules.bank import models as bank_models  # noqa: F401
-from app.modules.gl import models as gl_models  # noqa: F401
 
 config = context.config
 database_url = os.getenv("DATABASE_URL")
 if database_url:
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
+model_root = Path(__file__).resolve().parents[1] / "app"
+for model_file in sorted(model_root.rglob("*.py")):
+    if "model" in model_file.stem.lower():
+        module = ".".join(
+            model_file.relative_to(model_root.parent).with_suffix("").parts
+        )
+        importlib.import_module(module)
+
 target_metadata = Base.metadata
+
+
+def include_object(object_, name, type_, reflected, compare_to):
+    if reflected and compare_to is None:
+        return False
+    return True
 
 
 def run_migrations_offline() -> None:
@@ -20,6 +34,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
@@ -35,9 +50,30 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        inspector = inspect(connection)
+        default_schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+        for schema in inspector.get_schema_names():
+            if schema in ("information_schema", "pg_catalog"):
+                continue
+            metadata_schema = None if schema == default_schema else schema
+            for table_name in inspector.get_table_names(schema=schema):
+                key = (
+                    table_name
+                    if metadata_schema is None
+                    else f"{metadata_schema}.{table_name}"
+                )
+                if key not in target_metadata.tables:
+                    Table(
+                        table_name,
+                        target_metadata,
+                        schema=metadata_schema,
+                        autoload_with=connection,
+                    )
+        connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            include_object=include_object,
             compare_type=True,
         )
         with context.begin_transaction():
