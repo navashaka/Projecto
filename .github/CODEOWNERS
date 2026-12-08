@@ -1,0 +1,14 @@
+# Frontend ownership
+/frontend/ @frontend-developer
+
+# Backend ownership
+/backend/ @backend-developer
+
+# Database ownership
+/alembic/ @database-reviewer
+
+# Authentication and security
+/backend/auth/ @project-admin
+
+# GitHub configuration
+/.github/ @project-admin
