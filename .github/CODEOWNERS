@@ -1,14 +1,11 @@
-# Frontend ownership
-/frontend/ @frontend-developer
-
-# Backend ownership
-/backend/ @backend-developer
-
-# Database ownership
-/alembic/ @database-reviewer
+# Database and migrations
+/alembic/ @uideveloperusha
 
 # Authentication and security
-/backend/auth/ @project-admin
+/backend/auth/ @navashaka
 
-# GitHub configuration
-/.github/ @project-admin
+# General review
+* @uideveloperusha @navashaka
+
+# uideveloperusha is the designated code owner
+* @uideveloperusha
