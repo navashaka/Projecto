@@ -6,6 +6,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.hr.attendance import service as attendance_service
+from app.hr.attendance.schemas import AttendanceCreate
 from app.hr.forms.models import HRFormRecord
 from app.hr.forms.router import _validate_payload
 from app.hr.recruitment.models import UserEnquiry
@@ -53,6 +55,7 @@ router = APIRouter(prefix="/bulk-upload", tags=["bulk-upload"])
 
 BulkOperation = Literal[
     "candidate-enquiry",
+    "attendance",
     "hr-form",
     "purchase-form",
     "module-form",
@@ -124,6 +127,11 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
     if row.operation == "candidate-enquiry":
         payload = UserEnquiryCreate.model_validate(row.payload)
         UserEnquiryService.create_enquiry(db, payload, commit=False)
+        return
+
+    if row.operation == "attendance":
+        payload = AttendanceCreate.model_validate(row.payload)
+        attendance_service.create_attendance(db, payload, commit=False)
         return
 
     if row.operation == "hr-form":

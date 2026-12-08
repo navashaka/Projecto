@@ -1,11 +1,9 @@
 import type { ComponentType } from 'react'
 import {
   AttendancePage,
-  BankEnquiryPage,
   CandidateEnquiryPage,
   CompanyHolidaysPage,
   DesignationsPage,
-  EmployeesPage,
   LeavePage,
   OnEmploymentPage,
   PayrollPage,
@@ -17,9 +15,7 @@ import {
 
 export const hrPages: Record<string, ComponentType> = {
   'candidate-enquiry': CandidateEnquiryPage,
-  'bank-enquiry': BankEnquiryPage,
   attendance: AttendancePage,
-  employees: EmployeesPage,
   'company-holidays': CompanyHolidaysPage,
   salary: SalaryPage,
   designations: DesignationsPage,

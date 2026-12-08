@@ -14,6 +14,10 @@ except ImportError:  # pragma: no cover - optional module during migration
 
 from app.hr.recruitment.router import router as recruitment_router
 from app.hr.forms.router import router as hr_forms_router
+from app.hr.designations.router import router as designations_router
+from app.hr.attendance.router import router as attendance_router
+from app.hr.company_holidays.router import router as company_holidays_router
+from app.hr.salary_details.router import router as salary_details_router
 
 router = APIRouter()
 
@@ -27,3 +31,7 @@ if employees_router is not None:
     router.include_router(employees_router)
 router.include_router(recruitment_router)
 router.include_router(hr_forms_router)
+router.include_router(designations_router)
+router.include_router(company_holidays_router)
+router.include_router(attendance_router)
+router.include_router(salary_details_router)

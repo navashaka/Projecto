@@ -4,6 +4,7 @@ export type TemplateForm = {
   id: string
   title: string
   headers: string[]
+  headerLabels?: string[]
   targetModule?: 'gl'
   targetResource?: string
 }
@@ -22,15 +23,46 @@ export const templateModuleNames: Record<ModuleId, string> = {
 export const templateForms: Record<ModuleId, TemplateForm[]> = {
   hr: [
     { id: 'candidate-enquiry', title: 'Candidate Enquiry', headers: ['candidateName', 'fatherName', 'dob', 'bloodGroup', 'maritalStatus', 'religion', 'nationality', 'motherTongue', 'otherLanguages', 'phone', 'email', 'aadhaarNumber', 'panNumber', 'passportNumber', 'emergencyContact1', 'emergencyContact2', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'highestQualification', 'yearOfPassing', 'attachDocuments', 'employmentType', 'currentEmployer', 'designation', 'department', 'currentWorkingFrom', 'currentCTC', 'currentTakeHome', 'employerDocuments', 'currentResponsibilities', 'previousEmployer', 'previousDesignation', 'previousDepartment', 'previousWorkingFrom', 'previousRelievedOn', 'previousCTC', 'previousTakeHome', 'previousEmployerDocuments', 'previousResponsibilities'] },
-    { id: 'bank-enquiry', title: 'Bank Enquiry', headers: ['accountName', 'accountNumber', 'bank', 'branch', 'ifsc', 'salaryOfferedCtc', 'yearlyIncrement', 'incrementYear', 'basic', 'allowance1', 'allowance2', 'allowance3', 'allowance4', 'allowance5', 'allowance6', 'additionalAllowanceName', 'additionalAllowance', 'arrears', 'gross', 'epf', 'esiInsurance', 'tds', 'canteenDeductions', 'advance', 'loanEmi', 'otherDeductionName', 'otherDeduction', 'totalDeductions', 'netSalary', 'employerEpfShare', 'employerEsiShare', 'employerInsurance', 'transportAllowance', 'canteenAllowance', 'bonus', 'otherContributionName', 'otherContribution', 'totalCtc'] },
-    { id: 'attendance', title: 'Attendance', headers: ['employeeCode', 'employeeName', 'attendanceDate', 'checkIn', 'checkOut', 'status', 'remarks'] },
-    { id: 'employees', title: 'Employees', headers: ['employeeId', 'name', 'dateOfBirth', 'bloodGroup', 'maritalStatus', 'phone', 'personalEmail', 'pan', 'aadhaar', 'passportNumber', 'emergencyContact', 'nationality', 'highestQualification', 'yearOfPass', 'department', 'designation', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode'] },
+    {
+      id: 'attendance',
+      title: 'Attendance',
+      headers: [
+        'employeeCode',
+        'employeeName',
+        'cl',
+        'el',
+        'pl',
+        'lop',
+        'nh',
+        'sundays',
+        'otherPaidHolidays',
+        'netPresentDays',
+        'costItem',
+        'costItem1',
+        'attendanceMonth'
+      ],
+      headerLabels: [
+        'Employee Code',
+        'Employee Name',
+        'Casual Leave (CL)',
+        'Earned Leave (EL)',
+        'Paid Leave (PL)',
+        'Loss of Pay (LOP)',
+        'National Holidays (NH)',
+        'Sundays',
+        'Other Paid Holidays',
+        'Net Present Days',
+        'Cost Item',
+        'Cost Item 1',
+        'Attendance Month'
+      ]
+    },
     { id: 'company-holidays', title: 'Company Holidays', headers: ['holidayName', 'holidayDate', 'location', 'holidayType', 'description'] },
-    { id: 'salary', title: 'Salary', headers: ['employeeCode', 'employeeName', 'month', 'salaryOfferedCtc', 'yearlyIncrement', 'basic', 'allowance1', 'allowance2', 'allowance3', 'allowance4', 'allowance5', 'allowance6', 'arrears', 'gross', 'epf', 'esiInsurance', 'tds', 'canteenDeductions', 'advance', 'loanEmi', 'totalDeductions', 'netSalary', 'employerEpf', 'employerEsi', 'employerInsurance', 'transportAllowance', 'canteenAllowance', 'bonus', 'totalCtc'] },
-    { id: 'designations', title: 'Designations', headers: ['designationCode', 'designation', 'department', 'reportingHead', 'responsibilities', 'description'] },
+    { id: 'salary', title: 'Salary Structure', headers: ['employeeCode', 'employeeName', 'month', 'salaryOfferedCtc', 'yearlyIncrement', 'basic', 'allowance1', 'allowance2', 'allowance3', 'allowance4', 'allowance5', 'allowance6', 'arrears', 'gross', 'epf', 'esiInsurance', 'tds', 'canteenDeductions', 'advance', 'loanEmi', 'totalDeductions', 'netSalary', 'employerEpf', 'employerEsi', 'employerInsurance', 'transportAllowance', 'canteenAllowance', 'bonus', 'totalCtc'] },
+    { id: 'designations', title: 'Employee Hierarchy', headers: ['designationCode', 'designation', 'department', 'reportingHead', 'responsibilities', 'description'] },
     { id: 'payroll', title: 'Payroll', headers: ['employeeCode', 'employeeName', 'payPeriod', 'basic', 'allowance1', 'allowance2', 'allowance3', 'allowance4', 'allowance5', 'allowance6', 'arrears', 'grossPay', 'epf', 'esiInsurance', 'tds', 'canteenDeduction', 'advanceDeduction', 'loanEmi', 'totalDeductions', 'netPay'] },
     { id: 'leave', title: 'Leave', headers: ['employeeCode', 'employeeName', 'leaveType', 'startDate', 'endDate', 'status', 'reason'] },
-    { id: 'on-employment', title: 'On Employment', headers: ['employeeCode', 'designation', 'department', 'reportingHead', 'departmentHead', 'epfUan', 'esi', 'healthInsurance', 'healthInsuranceDate', 'workEmail'] },
+    { id: 'on-employment', title: 'On Employment', headers: ['employeeCode', 'designation', 'department', 'reportingHead', 'departmentHead', 'epfUan', 'esi','accountName', 'accountNumber', 'bank', 'branch', 'ifsc', 'salaryOfferedCtc', 'yearlyIncrement', 'incrementYear', 'basic', 'allowance1', 'allowance2', 'allowance3', 'allowance4', 'allowance5', 'allowance6', 'additionalAllowanceName', 'additionalAllowance', 'arrears', 'gross', 'epf', 'esiInsurance', 'tds', 'canteenDeductions', 'advance', 'loanEmi', 'otherDeductionName', 'otherDeduction', 'totalDeductions', 'netSalary', 'employerEpfShare', 'employerEsiShare', 'employerInsurance', 'transportAllowance', 'canteenAllowance', 'bonus', 'otherContributionName', 'otherContribution', 'totalCtc', 'healthInsurance', 'healthInsuranceDate', 'workEmail'] },
     { id: 'travelling-advance', title: 'Travelling Advance', headers: ['employee_code', 'employee_name', 'designation', 'department', 'from_date', 'to_date', 'place_to_be_visited', 'purpose_of_visit', 'budget_items', 'other_expense_type', 'other_expense_amount'] }
   ],
   gl: [

@@ -27,8 +27,19 @@ import {
   getModuleFormResource,
   updateModuleFormRecord,
   uploadModuleFormFile,
+  createDesignation,
+  getDesignations,
+  createCompanyHoliday,
+  getCompanyHolidays,
+  updateCompanyHoliday,
+  createSalaryDetails,
+  getSalaryDetails,
+  updateSalaryDetails,
+  type CompanyHolidayRecord,
+  type DesignationRecord,
   type ModuleFormLookup,
-  type ModuleFormRecord
+  type ModuleFormRecord,
+  type SalaryDetailsRecord
 } from '../moduleFormsApi'
 import ModulePageFrame from './ModulePageFrame'
 import type { ModuleId, ModulePageField } from '../types'
@@ -152,11 +163,53 @@ const hrFormTypes: Record<string, string> = {
   Employees: 'employees',
   'Company Holidays': 'company-holidays',
   Salary: 'salary',
+  'Salary Structure': 'salary',
   Designations: 'designations',
   Payroll: 'payroll',
   Leave: 'leave',
   'On Employment': 'on-employment',
   'Travelling Advance': 'travelling-advance'
+}
+
+const salaryDetailsFieldMap = {
+  salaryOfferedCtc: 'salary_offered_ctc',
+  yearlyIncrement: 'yearly_increment',
+  basic: 'basic',
+  allowance1: 'allowance1',
+  allowance2: 'allowance2',
+  allowance3: 'allowance3',
+  allowance4: 'allowance4',
+  allowance5: 'allowance5',
+  allowance6: 'allowance6',
+  arrears: 'arrears',
+  gross: 'gross',
+  epf: 'epf_deduction',
+  esiInsurance: 'esi_insurance_deduction',
+  tds: 'tds',
+  canteenDeductions: 'canteen_deduction',
+  advance: 'advance_deduction',
+  loanEmi: 'loan_emi',
+  totalDeductions: 'total_deductions',
+  netSalary: 'net_salary',
+  employerEpf: 'epf_employer_share',
+  employerEsi: 'esi_employer_share',
+  employerInsurance: 'insurance_employer_share',
+  transportAllowance: 'transport_allowance',
+  canteenAllowance: 'canteen_allowance',
+  bonus: 'bonus',
+  totalCtc: 'total_ctc'
+} as const
+
+const salaryDetailsPayload = (values: Record<string, string>) => {
+  const payload: Record<string, string | null> = {
+    employee_code: values.employeeCode.trim(),
+    effective_date: values.month ? `${values.month}-01` : ''
+  }
+  Object.entries(salaryDetailsFieldMap).forEach(([formField, apiField]) => {
+    const value = values[formField]?.trim()
+    payload[apiField] = value || null
+  })
+  return payload
 }
 
 const purchaseFormTypes: Record<string, PurchaseFormType> = {
@@ -196,6 +249,9 @@ const ModuleDataPage = ({
   const isTravellingAdvance = module === 'hr' && title === 'Travelling Advance'
   const isCandidateEnquiry = module === 'hr' && title === 'Candidate Enquiry'
   const isOnEmployment = module === 'hr' && title === 'On Employment'
+  const isDesignationPage = module === 'hr' && title === 'Employee Hierarchy'
+  const isCompanyHolidayPage = module === 'hr' && title === 'Company Holidays'
+  const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
   const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
   const isHRRecordForm = Boolean(hrFormType)
@@ -363,6 +419,71 @@ const ModuleDataPage = ({
     }
   }, [])
 
+  const mapDesignationRecord = useCallback((item: DesignationRecord): PageRecord => ({
+    id: String(item.id),
+    values: {
+      designationCode: item.designation_code,
+      designation: item.designation_name,
+      department: item.department ?? '',
+      reportingHead: item.immediate_reporting_head ?? '',
+      responsibilities: item.role_and_responsibilities ?? '',
+      description: item.description ?? ''
+    },
+    data: item
+  }), [])
+
+  const mapCompanyHolidayRecord = useCallback((item: CompanyHolidayRecord): PageRecord => ({
+    id: String(item.id),
+    values: {
+      holidayName: item.holiday_name,
+      holidayDate: item.holiday_date,
+      location: item.location_office ?? '',
+      holidayType: item.holiday_type ?? '',
+      description: item.description ?? ''
+    },
+    data: item
+  }), [])
+
+  const mapSalaryDetailsRecord = useCallback((
+    item: SalaryDetailsRecord,
+    index: number,
+    fallbackEmployeeName = ''
+  ): PageRecord => ({
+    id: String(item.id ?? index),
+    values: {
+      employeeCode: String(item.employee_code ?? ''),
+      employeeName: item.employee_name ?? fallbackEmployeeName,
+      month: item.effective_date?.slice(0, 7) ?? '',
+      salaryOfferedCtc: String(item.salary_offered_ctc ?? ''),
+      yearlyIncrement: String(item.yearly_increment ?? ''),
+      basic: String(item.basic ?? ''),
+      allowance1: String(item.allowance1 ?? ''),
+      allowance2: String(item.allowance2 ?? ''),
+      allowance3: String(item.allowance3 ?? ''),
+      allowance4: String(item.allowance4 ?? ''),
+      allowance5: String(item.allowance5 ?? ''),
+      allowance6: String(item.allowance6 ?? ''),
+      arrears: String(item.arrears ?? ''),
+      gross: String(item.gross ?? ''),
+      epf: String(item.epf_deduction ?? ''),
+      esiInsurance: String(item.esi_insurance_deduction ?? ''),
+      tds: String(item.tds ?? ''),
+      canteenDeductions: String(item.canteen_deduction ?? ''),
+      advance: String(item.advance_deduction ?? ''),
+      loanEmi: String(item.loan_emi ?? ''),
+      totalDeductions: String(item.total_deductions ?? ''),
+      netSalary: String(item.net_salary ?? ''),
+      employerEpf: String(item.epf_employer_share ?? ''),
+      employerEsi: String(item.esi_employer_share ?? ''),
+      employerInsurance: String(item.insurance_employer_share ?? ''),
+      transportAllowance: String(item.transport_allowance ?? ''),
+      canteenAllowance: String(item.canteen_allowance ?? ''),
+      bonus: String(item.bonus ?? ''),
+      totalCtc: String(item.total_ctc ?? '')
+    },
+    data: item
+  }), [])
+
   const mapPurchaseFormRecord = useCallback((
     item: PurchaseFormRecord,
     index: number
@@ -398,7 +519,15 @@ const ModuleDataPage = ({
   }, [])
 
   useEffect(() => {
-    if (!isCandidateEnquiry && !hrFormType && !purchaseFormType && !moduleFormResource) return
+    if (
+      !isCandidateEnquiry &&
+      !isCompanyHolidayPage &&
+      !isSalaryStructurePage &&
+      !hrFormType &&
+      !purchaseFormType &&
+      !moduleFormResource &&
+      !isDesignationPage
+    ) return
 
     let cancelled = false
     const loadRecords = async () => {
@@ -408,9 +537,63 @@ const ModuleDataPage = ({
         if (isCandidateEnquiry) {
           const data = await getUserEnquiries()
           if (!cancelled) setRecords(data.map(mapCandidateEnquiryRecord))
+        } else if (isCompanyHolidayPage) {
+          const data = await getCompanyHolidays()
+          if (!cancelled) setRecords(data.map(mapCompanyHolidayRecord))
+        } else if (isSalaryStructurePage) {
+          const data = await getSalaryDetails()
+          if (!cancelled) {
+            setRecords(
+              data.map((item, index) => mapSalaryDetailsRecord(item, index))
+            )
+          }
         } else if (hrFormType) {
-          const data = await getHRFormRecords(hrFormType)
-          if (!cancelled) setRecords(data.map(mapHRFormRecord))
+          const needsDesignationLookup =
+            isOnEmployment && fieldsRef.current.some((field) => field.lookup === 'designations')
+          const needsCompanyHolidayLookup =
+            title === 'Attendance' &&
+            fieldsRef.current.some((field) => field.lookup === 'company-holidays')
+          const [data, designations] = await Promise.all([
+            getHRFormRecords(hrFormType),
+            needsDesignationLookup ? getDesignations() : Promise.resolve(null)
+          ])
+          if (!cancelled) {
+            setRecords(data.map(mapHRFormRecord))
+            if (designations) {
+              setLookupOptions((current) => ({
+                ...current,
+                designations: designations.map((item) => ({
+                  id: item.id,
+                  label: item.designation_name
+                }))
+              }))
+            }
+          }
+          if (!cancelled && needsCompanyHolidayLookup) {
+            try {
+              const holidays = await getCompanyHolidays()
+              if (!cancelled) {
+                setLookupOptions((current) => ({
+                  ...current,
+                  'company-holidays': holidays.map((holiday) => ({
+                    id: holiday.id,
+                    label: `${holiday.holiday_name} - ${holiday.holiday_date.slice(0, 10)}`
+                  }))
+                }))
+              }
+            } catch (holidayError) {
+              if (!cancelled) {
+                setError(
+                  holidayError instanceof Error
+                    ? `Unable to load Company Holidays: ${holidayError.message}`
+                    : 'Unable to load Company Holidays.'
+                )
+              }
+            }
+          }
+        } else if (isDesignationPage) {
+          const data = await getDesignations()
+          if (!cancelled) setRecords(data.map(mapDesignationRecord))
         } else if (purchaseFormType) {
           const data = await getPurchaseRecords(purchaseFormType)
           if (!cancelled) setRecords(data.map(mapPurchaseFormRecord))
@@ -446,6 +629,10 @@ const ModuleDataPage = ({
     }
   }, [
     isCandidateEnquiry,
+    isCompanyHolidayPage,
+    isSalaryStructurePage,
+    isDesignationPage,
+    isOnEmployment,
     hrFormType,
     purchaseFormType,
     module,
@@ -453,6 +640,9 @@ const ModuleDataPage = ({
     title,
     mapCandidateEnquiryRecord,
     mapHRFormRecord,
+    mapDesignationRecord,
+    mapCompanyHolidayRecord,
+    mapSalaryDetailsRecord,
     mapPurchaseFormRecord,
     mapModuleFormRecord
   ])
@@ -1074,7 +1264,7 @@ const ModuleDataPage = ({
         </>
       ) : (
         <>
-          {onSave || isHRRecordForm || isPurchaseRecordForm || isModuleRecordForm ? (
+          {onSave || isHRRecordForm || isPurchaseRecordForm || isModuleRecordForm || isDesignationPage ? (
             <div className="alert alert-info" role="status">
               {isModuleRecordForm
                 ? 'This form loads and saves its records through the API.'
@@ -1270,13 +1460,42 @@ const ModuleDataPage = ({
             let savedHRForm: HRFormRecord | undefined
             let savedPurchaseForm: PurchaseFormRecord | undefined
             let savedModuleForm: ModuleFormRecord | undefined
-            if (onSave || isCandidateEnquiry || hrFormType || purchaseFormType || isModuleRecordForm) {
+            let savedDesignation: DesignationRecord | undefined
+            let savedCompanyHoliday: CompanyHolidayRecord | undefined
+            let savedSalaryDetails: SalaryDetailsRecord | undefined
+            if (onSave || isCandidateEnquiry || hrFormType || purchaseFormType || isModuleRecordForm || isDesignationPage) {
               setIsSaving(true)
               try {
                 if (isCandidateEnquiry) {
                   savedEnquiry = editingRecordId
                     ? await updateUserEnquiry(editingRecordId, values)
                     : await submitUserEnquiry(values)
+                } else if (isDesignationPage) {
+                  if (editingRecordId) throw new Error('Editing designations is not supported.')
+                  savedDesignation = await createDesignation({
+                    designationCode: values.designationCode,
+                    designation: values.designation,
+                    department: values.department,
+                    reportingHead: values.reportingHead,
+                    responsibilities: values.responsibilities,
+                    description: values.description
+                  })
+                } else if (isCompanyHolidayPage) {
+                  const payload = {
+                    holidayName: values.holidayName,
+                    holidayDate: values.holidayDate,
+                    location: values.location,
+                    holidayType: values.holidayType,
+                    description: values.description
+                  }
+                  savedCompanyHoliday = editingRecordId
+                    ? await updateCompanyHoliday(editingRecordId, payload)
+                    : await createCompanyHoliday(payload)
+                } else if (isSalaryStructurePage) {
+                  const payload = salaryDetailsPayload(values)
+                  savedSalaryDetails = editingRecordId
+                    ? await updateSalaryDetails(editingRecordId, payload)
+                    : await createSalaryDetails(payload)
                 } else if (hrFormType) {
                   savedHRForm = editingRecordId
                     ? await updateHRFormRecord(hrFormType, editingRecordId, values)
@@ -1308,6 +1527,42 @@ const ModuleDataPage = ({
                       record.id === editingRecordId ? savedRecord : record
                     )
                   : [...current, savedRecord]
+              )
+            } else if (isDesignationPage && savedDesignation) {
+              const savedRecord = mapDesignationRecord(savedDesignation)
+              setRecords((current) => [...current, savedRecord])
+              setSuccessMessage(`${title} saved successfully.`)
+            } else if (isCompanyHolidayPage && savedCompanyHoliday) {
+              const savedRecord = mapCompanyHolidayRecord(savedCompanyHoliday)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
+              )
+            } else if (isSalaryStructurePage && savedSalaryDetails) {
+              const savedRecord = mapSalaryDetailsRecord(
+                savedSalaryDetails,
+                records.length,
+                values.employeeName
+              )
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
               )
             } else if (hrFormType && savedHRForm) {
               const savedRecord = mapHRFormRecord(savedHRForm, records.length)

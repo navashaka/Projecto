@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.hr.designations.models import Designation
 from app.hr.forms.models import HRFormRecord
 from app.hr.forms.schemas import HRFormRecordCreate, HRFormRecordRead, HRFormRecordUpdate
 
@@ -134,9 +135,21 @@ FORM_RULES: dict[str, dict[str, FieldRule]] = {
         },
     ),
     "on-employment": _rules(
-        "employeeCode designation department reportingHead departmentHead epfUan esi healthInsurance "
-        "healthInsuranceDate workEmail",
-        optional="epfUan esi healthInsurance healthInsuranceDate",
+        "employeeCode designation department reportingHead departmentHead epfUan esi accountName accountNumber "
+        "bank branch ifsc salaryOfferedCtc yearlyIncrement incrementYear basic allowance1 allowance2 allowance3 "
+        "allowance4 allowance5 allowance6 additionalAllowanceName additionalAllowance arrears gross epf "
+        "esiInsurance tds canteenDeductions advance loanEmi otherDeductionName otherDeduction totalDeductions "
+        "netSalary employerEpfShare employerEsiShare employerInsurance transportAllowance canteenAllowance bonus "
+        "otherContributionName otherContribution totalCtc healthInsurance healthInsuranceDate workEmail",
+        optional="epfUan esi yearlyIncrement incrementYear allowance1 allowance2 allowance3 allowance4 allowance5 "
+        "allowance6 additionalAllowanceName additionalAllowance arrears epf esiInsurance tds canteenDeductions "
+        "advance loanEmi otherDeductionName otherDeduction employerEpfShare employerEsiShare employerInsurance "
+        "transportAllowance canteenAllowance bonus otherContributionName otherContribution healthInsurance "
+        "healthInsuranceDate",
+        numbers="salaryOfferedCtc yearlyIncrement incrementYear basic allowance1 allowance2 allowance3 allowance4 "
+        "allowance5 allowance6 additionalAllowance arrears gross epf esiInsurance tds canteenDeductions advance "
+        "loanEmi otherDeduction totalDeductions netSalary employerEpfShare employerEsiShare employerInsurance "
+        "transportAllowance canteenAllowance bonus otherContribution totalCtc",
         dates="healthInsuranceDate",
         emails="workEmail",
     ),
@@ -262,6 +275,25 @@ def _validate_payload(form_type: str, payload: dict[str, Any]) -> None:
             )
 
 
+def _validate_employment_designation(
+    form_type: str,
+    payload: dict[str, Any],
+    db: Session,
+) -> None:
+    if form_type != "on-employment":
+        return
+    designation_id = payload.get("designation")
+    try:
+        parsed_id = int(designation_id) if isinstance(designation_id, str) else None
+    except ValueError:
+        parsed_id = None
+    if parsed_id is None or db.query(Designation.id).filter(Designation.id == parsed_id).first() is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="designation must reference a saved designation.",
+        )
+
+
 @router.post("/{form_type}", response_model=HRFormRecordRead, status_code=status.HTTP_201_CREATED)
 def create_hr_form_record(
     form_type: str,
@@ -269,6 +301,7 @@ def create_hr_form_record(
     db: Session = Depends(get_db),
 ) -> HRFormRecord:
     _validate_payload(form_type, body.payload)
+    _validate_employment_designation(form_type, body.payload, db)
     record = HRFormRecord(form_type=form_type, payload=body.payload)
     db.add(record)
     db.commit()
@@ -330,6 +363,7 @@ def update_hr_form_record(
     db: Session = Depends(get_db),
 ) -> HRFormRecord:
     _validate_payload(form_type, body.payload)
+    _validate_employment_designation(form_type, body.payload, db)
     record = db.query(HRFormRecord).filter(
         HRFormRecord.form_type == form_type,
         HRFormRecord.id == record_id,

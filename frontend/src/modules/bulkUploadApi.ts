@@ -19,6 +19,7 @@ const bulkUploadApi = axios.create({
 export type BulkUploadRow = {
   operation:
     | 'candidate-enquiry'
+    | 'attendance'
     | 'hr-form'
     | 'purchase-form'
     | 'module-form'

@@ -15,7 +15,10 @@ import {
 } from '../gl/glTransactionsApi'
 import {
   getModuleFormRecords,
-  getModuleFormResource
+  getModuleFormResource,
+  getAttendanceRecords,
+  getDesignations,
+  getSalaryDetails
 } from '../moduleFormsApi'
 import {
   getProductionEntries,
@@ -43,12 +46,9 @@ type ImportRow = Record<string, string>
 type ViewRecord = Record<string, unknown>
 
 const hrFormTypes: Record<string, string> = {
-  'bank-enquiry': 'bank-enquiry',
-  attendance: 'attendance',
-  employees: 'employees',
   'company-holidays': 'company-holidays',
-  salary: 'salary',
-  designations: 'designations',
+  salary: 'salary structure',
+  designations: 'Employee Hierarchy',
   payroll: 'payroll',
   leave: 'leave',
   'on-employment': 'on-employment',
@@ -83,6 +83,34 @@ const viewRecords = async (
 ): Promise<ViewRecord[]> => {
   if (module === 'hr') {
     if (form.id === 'candidate-enquiry') return getUserEnquiries()
+    if (form.id === 'attendance') return getAttendanceRecords()
+    if (form.id === 'salary') {
+      const records = await getSalaryDetails()
+      return records.map((record) => ({
+        ...record,
+        employeeCode: record.employee_code,
+        employeeName: record.employee_name ?? '',
+        month: record.effective_date?.slice(0, 7) ?? '',
+        epf: record.epf_deduction,
+        esiInsurance: record.esi_insurance_deduction,
+        canteenDeductions: record.canteen_deduction,
+        advance: record.advance_deduction,
+        employerEpf: record.epf_employer_share,
+        employerEsi: record.esi_employer_share,
+        employerInsurance: record.insurance_employer_share
+      }))
+    }
+    if (form.id === 'designations') {
+      const records = await getDesignations()
+      return records.map((record) => ({
+        ...record,
+        designationCode: record.designation_code,
+        designation: record.designation_name,
+        department: record.department ?? '',
+        reportingHead: record.immediate_reporting_head ?? '',
+        responsibilities: record.role_and_responsibilities ?? ''
+      }))
+    }
     const formType = hrFormTypes[form.id]
     if (!formType) throw new Error(`Viewing is not configured for ${form.title}.`)
     return getHRFormRecords(formType)
@@ -151,7 +179,14 @@ const fieldValue = (record: ViewRecord, field: string) => {
   if (field === 'bankPassbookId' && record.bank_name !== undefined) {
     return record.bank_name
   }
-  const snakeCase = toSnakeCase(field)
+  if (field === 'employeeCode' && record.employee_display_code !== undefined) {
+    return record.employee_display_code
+  }
+  const fieldAliases: Record<string, string> = {
+    otherPaidHolidays: 'other_paid_days',
+    costItem1: 'cost_item_1'
+  }
+  const snakeCase = fieldAliases[field] ?? toSnakeCase(field)
   return record[field] ?? record[snakeCase]
 }
 
@@ -326,6 +361,46 @@ const validateImportRow = async (
         throw new Error(
           'Candidate document attachments cannot be embedded in Excel. Import the row without document values, then add files from the Candidate Enquiry form.'
         )
+      }
+      return
+    }
+
+    if (form.id === 'attendance') {
+      if (!row.employeeCode?.trim()) throw new Error('Employee Code is required.')
+      if (!row.employeeName?.trim()) throw new Error('Employee Name is required.')
+      if (!row.attendanceMonth?.trim()) throw new Error('Attendance Month is required.')
+
+      const monthMatch = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(row.attendanceMonth.trim())
+      if (!monthMatch) {
+        throw new Error('Attendance Month must use YYYY-MM or YYYY-MM-DD format.')
+      }
+      const [, yearText, monthText, dayText] = monthMatch
+      const year = Number(yearText)
+      const month = Number(monthText)
+      const day = dayText ? Number(dayText) : 1
+      if (
+        year < 1 ||
+        month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > new Date(year, month, 0).getDate()
+      ) {
+        throw new Error('Attendance Month must be a valid calendar date.')
+      }
+
+      for (const field of ['cl', 'el', 'pl', 'lop', 'otherPaidHolidays']) {
+        const value = numberFrom(row, field)
+        if (value < 0 || value > 31 || Number(value.toFixed(2)) !== value) {
+          throw new Error(`${fieldLabel(field)} must be between 0 and 31 with up to 2 decimals.`)
+        }
+      }
+      for (const field of ['nh', 'sundays', 'netPresentDays']) {
+        const rawValue = row[field]?.trim()
+        if (!rawValue) continue
+        const value = numberFrom(row, field)
+        if (value < 0 || value > 31 || Number(value.toFixed(2)) !== value) {
+          throw new Error(`${fieldLabel(field)} must be between 0 and 31 with up to 2 decimals.`)
+        }
       }
       return
     }
@@ -613,6 +688,35 @@ const prepareRow = async (
         payload: normalizeUserEnquiryPayload(row)
       }
     }
+    if (form.id === 'attendance') {
+      const monthValue = row.attendanceMonth.trim()
+      const attendanceMonth = monthValue.length === 7
+        ? `${monthValue}-01`
+        : `${monthValue.slice(0, 7)}-01`
+      const optionalNumber = (field: string) =>
+        row[field]?.trim() ? numberFrom(row, field) : undefined
+      const payload: Record<string, unknown> = {
+        employee_code: row.employeeCode.trim(),
+        employee_name: row.employeeName.trim(),
+        attendance_month: attendanceMonth,
+        cl: numberFrom(row, 'cl'),
+        el: numberFrom(row, 'el'),
+        pl: numberFrom(row, 'pl'),
+        lop: numberFrom(row, 'lop'),
+        other_paid_days: numberFrom(row, 'otherPaidHolidays'),
+        cost_item: row.costItem.trim() || null,
+        cost_item_1: row.costItem1.trim() || null
+      }
+      for (const [source, target] of [
+        ['nh', 'nh'],
+        ['sundays', 'sundays'],
+        ['netPresentDays', 'net_present_days']
+      ]) {
+        const value = optionalNumber(source)
+        if (value !== undefined) payload[target] = value
+      }
+      return { operation: 'attendance', payload }
+    }
     const formType = hrFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
     const payload: Record<string, unknown> = { ...row }
@@ -773,7 +877,7 @@ const prepareRow = async (
 
 const downloadTemplate = (module: ModuleId, form: TemplateForm) => {
   const workbook = XLSX.utils.book_new()
-  const worksheet = XLSX.utils.aoa_to_sheet([form.headers])
+  const worksheet = XLSX.utils.aoa_to_sheet([form.headerLabels ?? form.headers])
   XLSX.utils.book_append_sheet(workbook, worksheet, worksheetNameFor(form.title))
   const content = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
   const blob = new Blob([content], {
@@ -797,6 +901,8 @@ const TempUploadDownload = ({ module }: Props) => {
   const [activeAction, setActiveAction] = useState<'upload' | 'view' | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [isImporting, setIsImporting] = useState(false)
+  const [previewRows, setPreviewRows] = useState<ImportRow[]>([])
+  const [pendingAttendanceRows, setPendingAttendanceRows] = useState<BulkUploadRow[]>([])
   const [records, setRecords] = useState<ViewRecord[]>([])
   const [isLoadingRecords, setIsLoadingRecords] = useState(false)
   const [viewError, setViewError] = useState('')
@@ -827,6 +933,8 @@ const TempUploadDownload = ({ module }: Props) => {
     if (!file || !selectedForm) return
     setError('')
     setResult('')
+    setPreviewRows([])
+    setPendingAttendanceRows([])
     setIsImporting(true)
     setProgress('')
 
@@ -854,10 +962,11 @@ const TempUploadDownload = ({ module }: Props) => {
       })
       const headers = parsedRows[0]?.map(cellToString)
 
+      const expectedHeaders = selectedForm.headerLabels ?? selectedForm.headers
       if (
         !headers ||
-        headers.length !== selectedForm.headers.length ||
-        headers.some((header, index) => header !== selectedForm.headers[index])
+        headers.length !== expectedHeaders.length ||
+        headers.some((header, index) => header !== expectedHeaders[index])
       ) {
         throw new Error('Excel columns must match the selected form template exactly.')
       }
@@ -899,6 +1008,16 @@ const TempUploadDownload = ({ module }: Props) => {
         return
       }
 
+      if (module === 'hr' && selectedForm.id === 'attendance') {
+        setPreviewRows(dataRows)
+        setPendingAttendanceRows(preparedRows)
+        setProgress('')
+        setResult(
+          `Validated ${preparedRows.length} attendance row(s). Review the preview before saving.`
+        )
+        return
+      }
+
       setProgress(`Saving ${preparedRows.length} rows atomically…`)
       const uploadResult = await submitBulkUpload(preparedRows)
       setProgress('')
@@ -908,6 +1027,31 @@ const TempUploadDownload = ({ module }: Props) => {
         importError instanceof Error
           ? importError.message
           : 'Unable to import this Excel file.'
+      )
+      setProgress('')
+    } finally {
+      setIsImporting(false)
+    }
+  }
+
+  const saveAttendancePreview = async () => {
+    if (!pendingAttendanceRows.length) return
+    setIsImporting(true)
+    setError('')
+    setResult('')
+    setProgress(`Saving ${pendingAttendanceRows.length} rows atomically…`)
+    try {
+      const uploadResult = await submitBulkUpload(pendingAttendanceRows)
+      setProgress('')
+      setResult(`Successfully imported ${uploadResult.count} attendance rows.`)
+      setPreviewRows([])
+      setPendingAttendanceRows([])
+      setFile(null)
+    } catch (importError) {
+      setError(
+        importError instanceof Error
+          ? importError.message
+          : 'Unable to save the Attendance workbook.'
       )
       setProgress('')
     } finally {
@@ -938,6 +1082,8 @@ const TempUploadDownload = ({ module }: Props) => {
     setSelectedFormId(value)
     setActiveAction(null)
     setFile(null)
+    setPreviewRows([])
+    setPendingAttendanceRows([])
     setRecords([])
     setError('')
     setResult('')
@@ -966,6 +1112,8 @@ const TempUploadDownload = ({ module }: Props) => {
               aria-pressed={activeAction === 'upload'}
               onClick={() => {
                 setActiveAction('upload')
+                setPreviewRows([])
+                setPendingAttendanceRows([])
                 setError('')
                 setResult('')
               }}
@@ -998,6 +1146,8 @@ const TempUploadDownload = ({ module }: Props) => {
                 accept=".xlsx,.xlsm,.xls"
                 onChange={(event) => {
                   setFile(event.currentTarget.files?.[0] ?? null)
+                  setPreviewRows([])
+                  setPendingAttendanceRows([])
                   setError('')
                   setResult('')
                 }}
@@ -1008,8 +1158,47 @@ const TempUploadDownload = ({ module }: Props) => {
                 disabled={!file || isImporting}
                 onClick={() => void importExcel()}
               >
-                {isImporting ? 'Importing…' : 'Import Excel'}
+                {isImporting
+                  ? 'Validating…'
+                  : module === 'hr' && selectedForm.id === 'attendance'
+                    ? 'Validate & Preview'
+                    : 'Import Excel'}
               </button>
+              {module === 'hr' && selectedForm.id === 'attendance' && previewRows.length > 0 && (
+                <section className="mt-3" aria-labelledby="attendance-import-preview-title">
+                  <h3 id="attendance-import-preview-title" className="h6">
+                    Attendance Import Preview
+                  </h3>
+                  <div className="table-responsive">
+                    <table className="table table-sm table-striped table-bordered align-middle">
+                      <thead>
+                        <tr>
+                          {(selectedForm.headerLabels ?? selectedForm.headers).map((header) => (
+                            <th key={header} scope="col">{header}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewRows.map((row, index) => (
+                          <tr key={index}>
+                            {selectedForm.headers.map((header) => (
+                              <td key={header}>{displayValue(row[header])}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={isImporting || pendingAttendanceRows.length === 0}
+                    onClick={() => void saveAttendancePreview()}
+                  >
+                    {isImporting ? 'Saving…' : 'Save Attendance Records'}
+                  </button>
+                </section>
+              )}
             </section>
           )}
 
@@ -1038,8 +1227,10 @@ const TempUploadDownload = ({ module }: Props) => {
                     <thead>
                       <tr>
                         <th scope="col">ID</th>
-                        {selectedForm.headers.map((header) => (
-                          <th key={header} scope="col">{fieldLabel(header)}</th>
+                        {selectedForm.headers.map((header, index) => (
+                          <th key={header} scope="col">
+                            {selectedForm.headerLabels?.[index] ?? fieldLabel(header)}
+                          </th>
                         ))}
                       </tr>
                     </thead>
