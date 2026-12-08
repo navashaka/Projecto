@@ -1,8 +1,8 @@
 # Database and migrations
-/alembic/ @developer1
+/alembic/ uideveloperusha
 
 # Authentication and security
-/backend/auth/ @developer2
+/backend/auth/ navasakha
 
 # General review
-* @developer1 @developer2
+* @developer1 navasakha
