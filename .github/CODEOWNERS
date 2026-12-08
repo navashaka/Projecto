@@ -1,11 +1,8 @@
 # Database and migrations
-/alembic/ @uideveloperusha
+/alembic/ @developer1
 
 # Authentication and security
-/backend/auth/ @navashaka
+/backend/auth/ @developer2
 
 # General review
-* @uideveloperusha @navashaka
-
-# uideveloperusha is the designated code owner
-* @uideveloperusha
+* @developer1 @developer2
