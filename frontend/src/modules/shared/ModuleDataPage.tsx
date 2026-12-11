@@ -48,6 +48,7 @@ type ModuleDataPageProps = {
   module: ModuleId
   title: string
   fields: ModulePageField[]
+  itemFields?: ModulePageField[]
   onSave?: (values: Record<string, string>) => Promise<unknown>
   embedded?: boolean
   onFieldChange?: (fieldName: string, value: string) => void
@@ -89,7 +90,9 @@ const isFieldVisible = (
         : undefined
       value = option?.label ?? value
     }
-    return condition.values.includes(value)
+    return condition.values.includes('*')
+      ? Boolean(value)
+      : condition.values.includes(value)
   })
 
 const normalizeConditionalValues = (
@@ -157,6 +160,12 @@ const numberToWords = (value: number): string => {
 const toSnakeCase = (value: string): string =>
   value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
 
+const localDateValue = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+const localTimeValue = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
+
 const hrFormTypes: Record<string, string> = {
   'Bank Enquiry': 'bank-enquiry',
   Attendance: 'attendance',
@@ -223,6 +232,7 @@ const ModuleDataPage = ({
   module,
   title,
   fields,
+  itemFields = [],
   onSave,
   embedded = false,
   onFieldChange,
@@ -240,6 +250,13 @@ const ModuleDataPage = ({
   const [healthInsuranceMembers, setHealthInsuranceMembers] = useState<HealthInsuranceMember[]>([
     { id: crypto.randomUUID(), documentName: '' }
   ])
+  const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
+  const [indentItemSelections, setIndentItemSelections] = useState<Record<string, string>>({})
+  const [indentReviewValues, setIndentReviewValues] = useState<Record<string, string> | null>(null)
+  const [indentSubmissionStarted, setIndentSubmissionStarted] = useState(false)
+  const indentConfirmedRef = useRef(false)
   const [legacyHealthInsuranceDetails, setLegacyHealthInsuranceDetails] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
   const fieldsRef = useRef(fields)
@@ -252,6 +269,9 @@ const ModuleDataPage = ({
   const isDesignationPage = module === 'hr' && title === 'Employee Hierarchy'
   const isCompanyHolidayPage = module === 'hr' && title === 'Company Holidays'
   const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
+  const isInventoryDetailForm = module === 'inventory' && itemFields.length > 0
+  const isStockItemPage = module === 'inventory' && title === 'Stock Item'
+  const isIndentPage = module === 'inventory' && title === 'Indent'
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
   const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
   const isHRRecordForm = Boolean(hrFormType)
@@ -511,6 +531,9 @@ const ModuleDataPage = ({
       values[field.name] =
         value === null || value === undefined ? '' : String(value)
     })
+    if (Array.isArray(item.payload.items)) {
+      values.items = JSON.stringify(item.payload.items)
+    }
     return {
       id: String(item.id ?? index),
       values,
@@ -547,6 +570,7 @@ const ModuleDataPage = ({
               data.map((item, index) => mapSalaryDetailsRecord(item, index))
             )
           }
+
         } else if (hrFormType) {
           const needsDesignationLookup =
             isOnEmployment && fieldsRef.current.some((field) => field.lookup === 'designations')
@@ -773,8 +797,16 @@ const ModuleDataPage = ({
             id={inputId}
             name={inputName}
             required={field.required ?? !isCandidateEnquiry}
-            defaultValue=""
+            disabled={field.readOnly}
+            value={isIndentPage && field.name === 'item' ? indentItemSelections[rowId] ?? '' : undefined}
+            defaultValue={isIndentPage && field.name === 'item' ? undefined : ''}
             onChange={(event) => {
+              if (isIndentPage && field.name === 'item') {
+                setIndentItemSelections((current) => ({
+                  ...current,
+                  [rowId]: event.currentTarget.value
+                }))
+              }
               if (isCandidateEnquiry && field.name === 'employmentType') {
                 setEmploymentType(event.currentTarget.value)
               }
@@ -801,6 +833,7 @@ const ModuleDataPage = ({
             id={inputId}
             name={inputName}
             required={field.required ?? !isCandidateEnquiry}
+            readOnly={field.readOnly}
             rows={3}
           />
         ) : (
@@ -810,6 +843,7 @@ const ModuleDataPage = ({
             name={inputName}
             type={field.type ?? 'text'}
             required={field.required ?? !isCandidateEnquiry}
+            readOnly={field.readOnly}
             onChange={(e) => {
               if (field.uppercase) {
                 e.currentTarget.value = e.currentTarget.value.toUpperCase()
@@ -904,7 +938,34 @@ const ModuleDataPage = ({
       const form = formRef.current
       if (!form) return
       setConditionalValues(normalizeConditionalValues(fields, record.values, lookupOptions))
-      setPendingFormValues(record.values)
+      if (isInventoryDetailForm && record.data) {
+        const storedItems = Array.isArray(record.data.items)
+          ? record.data.items.filter(
+              (item): item is Record<string, unknown> =>
+                typeof item === 'object' && item !== null
+            )
+          : []
+        const itemIds = storedItems.length
+          ? storedItems.map(() => crypto.randomUUID())
+          : [crypto.randomUUID()]
+        const itemValues: Record<string, string> = {}
+        const itemSelections: Record<string, string> = {}
+        storedItems.forEach((item, index) => {
+          itemFields.forEach((field) => {
+            const value = item[field.name]
+            itemValues[`inventoryItem_${itemIds[index]}_${field.name}`] =
+              value === null || value === undefined ? '' : String(value)
+          })
+          if (isIndentPage) {
+            itemSelections[itemIds[index]] = String(item.item ?? '')
+          }
+        })
+        setInventoryItemRows(itemIds.map((id) => ({ id })))
+        if (isIndentPage) setIndentItemSelections(itemSelections)
+        setPendingFormValues({ ...record.values, ...itemValues })
+      } else {
+        setPendingFormValues(record.values)
+      }
       fields.forEach((field) => {
         const input = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
           `[name="${field.name}"]`
@@ -1046,6 +1107,15 @@ const ModuleDataPage = ({
     if (isOnEmployment) {
       setHealthInsuranceMembers([{ id: crypto.randomUUID(), documentName: '' }])
       setLegacyHealthInsuranceDetails('')
+    }
+    if (isInventoryDetailForm) {
+      setInventoryItemRows([{ id: crypto.randomUUID() }])
+      if (isIndentPage) setIndentItemSelections({})
+    }
+    if (isIndentPage) {
+      indentConfirmedRef.current = false
+      setIndentSubmissionStarted(false)
+      setIndentReviewValues(null)
     }
     formRef.current?.reset()
   }
@@ -1306,7 +1376,10 @@ const ModuleDataPage = ({
                 return uploadedFile.path
               }
               if (module === 'gl' && moduleFormResource === 'cheque-ranges') {
-                return (await uploadModuleFormFile(value)).path
+                return (await uploadModuleFormFile('gl', value)).path
+              }
+              if (module === 'inventory' && moduleFormResource === 'gate-entries') {
+                return (await uploadModuleFormFile('inventory', value)).path
               }
               return value.name
             }
@@ -1454,6 +1527,44 @@ const ModuleDataPage = ({
               )
             }
 
+            if (isInventoryDetailForm) {
+              values.items = JSON.stringify(
+                inventoryItemRows.map((row) =>
+                  Object.fromEntries(
+                    itemFields.map((field) => [
+                      field.name,
+                      formData.get(`inventoryItem_${row.id}_${field.name}`) ?? ''
+                    ])
+                  )
+                )
+              )
+              inventoryItemRows.forEach((row) => {
+                itemFields.forEach((field) => {
+                  delete values[`inventoryItem_${row.id}_${field.name}`]
+                })
+              })
+            }
+
+            if (
+              module === 'inventory' &&
+              moduleFormResource === 'gate-entries' &&
+              editingRecordId &&
+              !values.scanCopy
+            ) {
+              const original = records.find((record) => record.id === editingRecordId)?.data
+              values.scanCopy = String(original?.scan_copy_path ?? '')
+            }
+
+            if (isIndentPage) {
+              if (!indentConfirmedRef.current) {
+                setIndentReviewValues(values)
+                return
+              }
+              const now = new Date()
+              values.indentDate = localDateValue(now)
+              values.indentTime = localTimeValue(now)
+            }
+
             setError('')
             setSuccessMessage('')
             let savedEnquiry: UserEnquiryRecord | undefined
@@ -1512,6 +1623,8 @@ const ModuleDataPage = ({
                   await onSave?.(values)
                 }
               } catch (saveError) {
+                if (isIndentPage) indentConfirmedRef.current = false
+                if (isIndentPage) setIndentSubmissionStarted(false)
                 setError(saveError instanceof Error ? saveError.message : `Unable to save ${title}.`)
                 setIsSaving(false)
                 return
@@ -1588,6 +1701,27 @@ const ModuleDataPage = ({
                   : `${title} saved successfully.`
               )
             } else if (moduleFormResource && savedModuleForm) {
+              if (isStockItemPage) {
+                try {
+                  const refreshed = await Promise.all(
+                    ['hsn-sac-masters', 'stock-item-descriptions', 'gst-rates']
+                      .map(async (lookup) => [
+                        lookup,
+                        await getModuleFormLookups(module, lookup)
+                      ] as const)
+                  )
+                  setLookupOptions((current) => ({
+                    ...current,
+                    ...Object.fromEntries(refreshed)
+                  }))
+                } catch (lookupError) {
+                  setError(
+                    lookupError instanceof Error
+                      ? `Stock Item saved, but its lists could not be refreshed: ${lookupError.message}`
+                      : 'Stock Item saved, but its lists could not be refreshed.'
+                  )
+                }
+              }
               const savedRecord = mapModuleFormRecord(savedModuleForm, records.length)
               setRecords((current) =>
                 editingRecordId
@@ -1608,6 +1742,11 @@ const ModuleDataPage = ({
               ])
             }
             setEditingRecordId(null)
+            if (isIndentPage) {
+              indentConfirmedRef.current = false
+              setIndentSubmissionStarted(false)
+              setIndentReviewValues(null)
+            }
             form.reset()
             setConditionalValues({})
 
@@ -1619,6 +1758,10 @@ const ModuleDataPage = ({
             if (isOnEmployment) {
               setHealthInsuranceMembers([{ id: crypto.randomUUID(), documentName: '' }])
               setLegacyHealthInsuranceDetails('')
+            }
+            if (isInventoryDetailForm) {
+              setInventoryItemRows([{ id: crypto.randomUUID() }])
+              if (isIndentPage) setIndentItemSelections({})
             }
           }}>
             {fields.map((field, index) => {
@@ -1883,7 +2026,7 @@ const ModuleDataPage = ({
                     </div>
                   )}
 
-                  <div className="col-md-6">
+                  <div className={field.columnClass ?? 'col-md-6'}>
                     <label
                       className="form-label"
                       htmlFor={`${fieldIdPrefix}-${field.name}-${index}`}
@@ -1897,6 +2040,7 @@ const ModuleDataPage = ({
                         id={`${fieldIdPrefix}-${field.name}-${index}`}
                         name={field.name}
                         required={field.required ?? !isCandidateEnquiry}
+                        disabled={field.readOnly}
                         defaultValue=""
                         onChange={(event) => {
                           const value = event.currentTarget.value
@@ -1911,6 +2055,31 @@ const ModuleDataPage = ({
                               [field.name]: value
                             }, lookupOptions)
                           )
+                          if (isStockItemPage && field.name === 'hsnSac') {
+                            const selected = lookupOptions['hsn-sac-masters']?.find(
+                              (option) => String(option.id) === value
+                            )
+                            const descriptionInput = formRef.current?.querySelector<
+                              HTMLInputElement | HTMLSelectElement
+                            >('[name="description"]')
+                            const gstInput = formRef.current?.querySelector<
+                              HTMLInputElement | HTMLSelectElement
+                            >('[name="gstRate"]')
+                            if (descriptionInput && selected?.description !== undefined) {
+                              descriptionInput.value = String(selected.description ?? '')
+                            }
+                            if (gstInput && selected?.gstRate !== undefined) {
+                              const gstValue = String(selected.gstRate ?? '')
+                              if (gstInput instanceof HTMLSelectElement) {
+                                const matchingOption = Array.from(gstInput.options).find(
+                                  (option) => Number(option.value) === Number(gstValue)
+                                )
+                                gstInput.value = matchingOption?.value ?? ''
+                              } else {
+                                gstInput.value = gstValue
+                              }
+                            }
+                          }
                           onFieldChange?.(field.name, value)
                         }}
                       >
@@ -1921,7 +2090,14 @@ const ModuleDataPage = ({
                           <option value="__action__">{field.actionOption.label}</option>
                         )}
                         {field.lookup
-                          ? lookupOptions[field.lookup]?.map((option) => (
+                          ? lookupOptions[field.lookup]
+                              ?.filter((option) =>
+                                field.lookup !== 'hsn-sac-masters' ||
+                                String(option.id).startsWith(
+                                  `${conditionalValues.hsnSacType ?? ''}:`
+                                )
+                              )
+                              .map((option) => (
                               <option key={option.id} value={option.id}>
                                 {option.label}
                               </option>
@@ -1938,6 +2114,7 @@ const ModuleDataPage = ({
                         id={`${fieldIdPrefix}-${field.name}-${index}`}
                         name={field.name}
                         required={field.required ?? !isCandidateEnquiry}
+                        readOnly={field.readOnly}
                         rows={3}
                       />
                     ) : (
@@ -1947,6 +2124,8 @@ const ModuleDataPage = ({
                         name={field.name}
                         type={field.type ?? 'text'}
                         required={field.required ?? !isCandidateEnquiry}
+                        readOnly={field.readOnly}
+                        defaultValue={field.defaultValue}
                         onChange={(e) => {
                           if (field.uppercase) {
                             e.currentTarget.value = e.currentTarget.value.toUpperCase()
@@ -1959,9 +2138,73 @@ const ModuleDataPage = ({
               )
             })}
 
+            {isInventoryDetailForm && (
+              <Fragment>
+                <div className="col-12 mt-2">
+                  <h2 className="h5 border-bottom pb-2 mb-0">
+                    Item Details
+                  </h2>
+                </div>
+
+                {inventoryItemRows.map((row, rowIndex) => (
+                  <Fragment key={row.id}>
+                    <div className="col-12">
+                      <div className="d-flex justify-content-between align-items-center">
+                        <strong>Item {rowIndex + 1}</strong>
+                        {inventoryItemRows.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger btn-sm"
+                            onClick={() => {
+                              setInventoryItemRows((current) =>
+                                current.filter((item) => item.id !== row.id)
+                              )
+                              if (isIndentPage) {
+                                setIndentItemSelections((current) => {
+                                  const next = { ...current }
+                                  delete next[row.id]
+                                  return next
+                                })
+                              }
+                            }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {itemFields.map((field) =>
+                      renderDynamicField(field, row.id, 'inventoryItem')
+                    )}
+                  </Fragment>
+                ))}
+
+                <div className="col-12">
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary"
+                    onClick={() =>
+                      setInventoryItemRows((current) => [
+                        ...current,
+                        { id: crypto.randomUUID() }
+                      ])
+                    }
+                  >
+                    + Add Item
+                  </button>
+                </div>
+              </Fragment>
+            )}
+
             <div className="col-12">
               <button className="btn btn-primary" type="submit" disabled={isSaving}>
-                {isSaving ? 'Sending…' : editingRecordId ? `Update ${title}` : `Add ${title}`}
+                {isSaving
+                  ? 'Sending…'
+                  : isIndentPage
+                    ? 'View'
+                    : editingRecordId
+                      ? `Update ${title}`
+                      : `Add ${title}`}
               </button>
               {editingRecordId && (
                 <button className="btn btn-secondary ms-2" type="button" onClick={cancelEdit}>
@@ -1971,12 +2214,122 @@ const ModuleDataPage = ({
             </div>
           </form>
 
+          {isIndentPage && indentReviewValues && (
+            <div
+              className="modal d-block"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="indent-review-title"
+              style={{ background: 'rgba(0,0,0,0.45)' }}
+            >
+              <div className="modal-dialog modal-lg modal-dialog-scrollable">
+                <div className="modal-content">
+                  <div className="modal-header">
+                    <h2 className="modal-title h5" id="indent-review-title">
+                      Review Indent
+                    </h2>
+                    <button
+                      type="button"
+                      className="btn-close"
+                      aria-label="Close"
+                      onClick={() => {
+                        indentConfirmedRef.current = false
+                        setIndentSubmissionStarted(false)
+                        setIndentReviewValues(null)
+                      }}
+                    />
+                  </div>
+                  <div className="modal-body">
+                    {fields.map((field) => {
+                      const value = indentReviewValues[field.name] ?? ''
+                      const displayValue = field.lookup
+                        ? lookupOptions[field.lookup]?.find(
+                            (option) => String(option.id) === value
+                          )?.label ?? value
+                        : value
+                      return (
+                        <p key={field.name}>
+                          <strong>{field.label}:</strong> {displayValue || '—'}
+                        </p>
+                      )
+                    })}
+                    <h3 className="h6">Item Details</h3>
+                    <table className="table table-sm table-striped">
+                      <thead>
+                        <tr>
+                          {itemFields.map((field) => (
+                            <th key={field.name}>{field.label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          try {
+                            const rows = JSON.parse(indentReviewValues.items ?? '[]') as Array<
+                              Record<string, unknown>
+                            >
+                            return rows.map((row, index) => (
+                              <tr key={index}>
+                                {itemFields.map((field) => {
+                                  const value = String(row[field.name] ?? '')
+                                  const label = field.lookup
+                                    ? lookupOptions[field.lookup]?.find(
+                                        (option) => String(option.id) === value
+                                      )?.label ?? value
+                                    : value
+                                  return <td key={field.name}>{label || '—'}</td>
+                                })}
+                              </tr>
+                            ))
+                          } catch {
+                            return (
+                              <tr>
+                                <td colSpan={itemFields.length}>Invalid item details.</td>
+                              </tr>
+                            )
+                          }
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="modal-footer">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        indentConfirmedRef.current = false
+                        setIndentSubmissionStarted(false)
+                        setIndentReviewValues(null)
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={isSaving || indentSubmissionStarted}
+                      onClick={() => {
+                        if (indentConfirmedRef.current) return
+                        indentConfirmedRef.current = true
+                        setIndentSubmissionStarted(true)
+                        setIndentReviewValues(null)
+                        formRef.current?.requestSubmit()
+                      }}
+                    >
+                      OK / Confirm
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="table-responsive">
               <table className="table table-striped align-middle">
-                <thead><tr>{fields.map((field, index) => <th key={`${field.name}-${index}`} scope="col">{field.label}</th>)}{canEditRecords && <th scope="col">Actions</th>}</tr></thead>
+                <thead><tr>{fields.map((field, index) => <th key={`${field.name}-${index}`} scope="col">{field.label}</th>)}{isInventoryDetailForm && <th scope="col">Item Details</th>}{canEditRecords && <th scope="col">Actions</th>}</tr></thead>
                 <tbody>
                   {records.length === 0 ? (
-                      <tr><td className="text-center text-muted py-4" colSpan={fields.length + (canEditRecords ? 1 : 0)}>{isLoadingRecords ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
+                      <tr><td className="text-center text-muted py-4" colSpan={fields.length + (isInventoryDetailForm ? 1 : 0) + (canEditRecords ? 1 : 0)}>{isLoadingRecords ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
                   ) : records.map((record) => (
                     <tr key={record.id}>
                       {fields.map((field, index) => (
@@ -1988,6 +2341,27 @@ const ModuleDataPage = ({
                             : record.values[field.name] ?? ''}
                         </td>
                       ))}
+                      {isInventoryDetailForm && (
+                        <td>
+                          {Array.isArray(record.data?.items)
+                            ? record.data.items.map((item, itemIndex) => {
+                                if (typeof item !== 'object' || item === null) return null
+                                const detail = item as Record<string, unknown>
+                                const itemLabel = itemFields.find((field) => field.name === 'item')?.lookup
+                                  ? lookupOptions[itemFields.find((field) => field.name === 'item')?.lookup ?? '']?.find(
+                                      (option) => String(option.id) === String(detail.item)
+                                    )?.label ?? detail.item
+                                  : detail.item
+                                return (
+                                  <div key={`${record.id}-${itemIndex}`}>
+                                    {String(itemLabel ?? '')}
+                                    {detail.quantity !== undefined ? ` × ${String(detail.quantity)}` : ''}
+                                  </div>
+                                )
+                              })
+                            : record.values.items ?? ''}
+                        </td>
+                      )}
                       {canEditRecords && (
                         <td>
                           <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>

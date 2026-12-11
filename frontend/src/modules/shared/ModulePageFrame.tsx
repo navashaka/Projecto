@@ -8,7 +8,7 @@ const moduleLabels: Record<ModuleId, string> = {
   inventory: 'Inventory',
   purchase: 'Purchase',
   bank: 'Bank',
-  profile: 'Profile',
+  'create organization': 'Create Organization',
   production: 'Production',
 }
 

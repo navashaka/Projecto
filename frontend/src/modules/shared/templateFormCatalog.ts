@@ -17,7 +17,7 @@ export const templateModuleNames: Record<ModuleId, string> = {
   purchase: 'Purchase',
   bank: 'Bank',
   production: 'Production',
-  profile: 'Profile'
+  'create organization': 'Create Organization'
 }
 
 export const templateForms: Record<ModuleId, TemplateForm[]> = {
@@ -94,14 +94,54 @@ export const templateForms: Record<ModuleId, TemplateForm[]> = {
     { id: 'tax-invoice', title: 'Tax Invoice', headers: ['invoiceNumber', 'customer', 'invoiceDate', 'invoiceType', 'serialNumber', 'item', 'description', 'quantity', 'rate', 'amount', 'taxAmount', 'totalDue'] }
   ],
   inventory: [
-    { id: 'unit-of-measurement', title: 'Unit of Measurement', headers: ['symbol', 'formalName', 'numberOfDecimals'] },
-    { id: 'gate-entry', title: 'Gate Entry', headers: ['gateNumber', 'vehicleNumber', 'transporterName', 'entryTime', 'date', 'vendorName', 'vendorInvoiceDate', 'vendorInvoiceNumber', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'item', 'quantity', 'rate', 'totalAmount', 'creation', 'createdBy', 'approvedBy'] },
-    { id: 'stock-group', title: 'Stock Group', headers: ['nameOfGroup', 'underGroup'] },
-    { id: 'stock-item', title: 'Stock Item', headers: ['nameOfItem', 'unitOfMeasurement', 'underGroup', 'reorderLevel'] },
-    { id: 'indent', title: 'Indent', headers: ['indentNumber', 'department', 'item', 'quantity', 'indentDate', 'itemCount', 'estimatedTotal', 'createdBy', 'approvedBy'] },
-    { id: 'material-receipt-note', title: 'Material Receipt Note', headers: ['gateEntryNumber', 'entryDate', 'entryTime', 'receiptNumber', 'receiptDate', 'vendorName', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'ewayBillNumber', 'ewayBillDate', 'transporterName', 'vehicleNumber', 'item', 'quantity', 'rate', 'amount', 'totalAmount', 'createdBy', 'checkedBy', 'approvedBy'] },
-    { id: 'delivery-challan-inward', title: 'Delivery Challan (Inward)', headers: ['challanNumber', 'challanDate', 'purpose', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'workOrder', 'date', 'itemCount', 'item', 'quantity', 'rate', 'amount', 'gst', 'totalAmount', 'TransporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'createdBy', 'checkedBy', 'approvedBy'] },
-    { id: 'delivery-challan-outward', title: 'Delivery Challan (Outward)', headers: ['challanNumber', 'challanDate', 'purpose', 'itemCount', 'item', 'quantity', 'rate', 'amount', 'gst', 'totalAmount', 'TransporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'createdBy', 'checkedBy', 'approvedBy'] },
+    {
+      id: 'unit-of-measurement',
+      title: 'Unit of Measurement',
+      headers: ['symbol', 'formalName', 'numberOfDecimals'],
+      headerLabels: ['Symbol', 'Name', 'Number of Decimals']
+    },
+    {
+      id: 'gate-entry',
+      title: 'Gate Entry',
+      headers: ['gateNumber', 'date', 'entryTime', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName',  'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'transporterName', 'vehicleNumber', 'items', 'total', 'creation', 'scanCopy', 'createdBy', 'approvedBy'],
+      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'Creation', 'Add Scan Copy of Papers', 'Created By', 'Approved By']
+    },
+    {
+      id: 'stock-group',
+      title: 'Stock Group',
+      headers: ['nameOfGroup', 'underGroup'],
+      headerLabels: ['Name of Group', 'Under (Stock Group)']
+    },
+    {
+      id: 'stock-item',
+      title: 'Stock Item',
+      headers: ['nameOfItem', 'unitOfMeasurement', 'underGroup', 'selectCosting', 'glAccount', 'hsnSacType', 'hsnSac', 'createHsnSac', 'description', 'createDescription', 'gstRate', 'createGstRate', 'bom'],
+      headerLabels: ['Name of Item', 'Unit of Measure', 'Under (Stock Group)', 'Select Costing', 'Select GL Account', 'HSN/SAC Type', 'HSN/SAC', 'Create HSN/SAC', 'Description', 'Create Description', 'Rate of GST', 'Create Rate of GST', 'Create BoM']
+    },
+    {
+      id: 'indent',
+      title: 'Indent',
+      headers: ['indentNumber', 'indentDate', 'indentTime', 'department', 'items', 'total', 'creation', 'approved', 'createdBy', 'approvedBy'],
+      headerLabels: ['Indent No.', 'Indent Dt.', 'Indent Time', 'Department', 'Item Details (JSON)', 'Total', 'Creation', 'Approved', 'Created By', 'Approved By']
+    },
+    {
+      id: 'material-receipt-note',
+      title: 'Material Receipt Note',
+      headers: ['gateEntryNumber', 'entryDate', 'entryTime', 'receiptNumber', 'receiptDate', 'purchaseOrderNumber', 'purchaseOrderDate', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'ewayBillNumber', 'ewayBillDate', 'transporterName', 'vehicleNumber', 'items', 'total', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
+      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Material Receipt Note No.', 'Material Receipt Note Dt.', 'Purchase Order No.', 'Purchase Order Dt.', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Eway Bill No.', 'Eway Bill Dt.', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+    },
+    {
+      id: 'delivery-challan-inward',
+      title: 'Delivery Challan (Inward)',
+      headers: ['challanNumber', 'challanDate', 'purpose', 'jobWorker', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'workOrder', 'workOrderDate', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
+      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Job Worker', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Work Order / Agreement / Contract No.', 'Date', 'Item Details (JSON)', 'Total', 'GST', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+    },
+    {
+      id: 'delivery-challan-outward',
+      title: 'Delivery Challan (Outward)',
+      headers: ['challanNumber', 'challanDate', 'purpose', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
+      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Item Details (JSON)', 'Total', 'GST', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+    },
     { id: 'goods-issue-for-consumption', title: 'Goods Issue (For Consumption)', headers: ['issueNumber', 'indentId', 'department', 'issueDate', 'itemCount', 'item', 'quantity', 'rate', 'amount', 'gst', 'totalAmount'] },
     { id: 'goods-issue-for-sale', title: 'Goods Issue (For Sale)', headers: ['saleNumber', 'saleOrderDate', 'department', 'itemCount', 'item', 'quantity', 'costElementId', 'totalAmount', 'createdBy', 'checkedBy', 'approvedBy'] }
   ],
@@ -128,7 +168,9 @@ export const templateForms: Record<ModuleId, TemplateForm[]> = {
     { id: 'production-output-product', title: 'Output Product', headers: ['outputProductName', 'uom', 'hsn', 'costElement', 'inputItem1', 'inputItem2', 'inputItem3'] },
     { id: 'production-entry', title: 'Production Entry', headers: ['productionProduct', 'productionDate', 'shiftA', 'shiftB', 'shiftC', 'totalQty', 'inputItemQtyConsumed'] }
   ],
-  profile: [
-    { id: 'profile', title: 'Profile', headers: ['nameOfOrganization', 'cinFirmRegistration', 'pan', 'gstRegistrationCorporateOffice', 'doorHouseFlatSurveyFloorNo', 'buildingName', 'landmark', 'streetNameRoadNo', 'areaColony', 'city', 'state', 'pinCode', 'country', 'typeOfAccount', 'glAccount', 'primaryBankAccountNo', 'primaryIfsc', 'secondaryBankAccountNo', 'secondaryIfsc', 'primaryCurrency', 'typeOfBusiness'] }
+  'create organization': [
+    { id: 'profile', title: 'Create Organization', headers: ['nameOfOrganization', 'cinFirmRegistration', 'pan', 'gstRegistrationCorporateOffice', 'doorHouseFlatSurveyFloorNo', 'buildingName', 'landmark', 'streetNameRoadNo', 'areaColony', 'city', 'state', 'pinCode', 'country', 'typeOfAccount', 'glAccount', 'primaryBankAccountNo', 'primaryIfsc', 'secondaryBankAccountNo', 'secondaryIfsc', 'primaryCurrency', 'typeOfBusiness'] }
   ]
 }
+
+export const templateFormCatalogDownload = templateForms

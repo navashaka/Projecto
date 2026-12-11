@@ -45,6 +45,44 @@ def upgrade() -> None:
         "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS state VARCHAR(100)",
         "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS zip_code VARCHAR(20)",
         "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS country VARCHAR(100)",
+        "ALTER TABLE inventory_stock_items ADD COLUMN IF NOT EXISTS hsn_sac_type VARCHAR(10)",
+        "ALTER TABLE inventory_stock_items ADD COLUMN IF NOT EXISTS description VARCHAR(500)",
+        "ALTER TABLE inventory_stock_items ADD COLUMN IF NOT EXISTS gst_rate NUMERIC(5, 2)",
+        "ALTER TABLE inventory_stock_items ADD COLUMN IF NOT EXISTS bom JSONB",
+        "ALTER TABLE inventory_indents ADD COLUMN IF NOT EXISTS total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_indents ADD COLUMN IF NOT EXISTS creation BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inventory_indents ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_gate_entries ADD COLUMN IF NOT EXISTS vendor_id INTEGER",
+        "ALTER TABLE inventory_gate_entries ADD COLUMN IF NOT EXISTS vendor_address VARCHAR(500)",
+        "ALTER TABLE inventory_gate_entries ADD COLUMN IF NOT EXISTS total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_gate_entries ADD COLUMN IF NOT EXISTS creation BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inventory_gate_entry_items ADD COLUMN IF NOT EXISTS amount NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS gate_entry_date DATE",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS gate_entry_time TIME",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS purchase_order_id INTEGER",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS vendor_address VARCHAR(500)",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS creation BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS checked BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_material_receipt_notes ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_material_receipt_note_items ADD COLUMN IF NOT EXISTS fg_product_id INTEGER",
+        "ALTER TABLE inventory_material_receipt_note_items ADD COLUMN IF NOT EXISTS amount NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS gst NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS grand_total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS creation BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS checked BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_delivery_challans ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_delivery_challan_items ADD COLUMN IF NOT EXISTS amount NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS job_worker_id INTEGER",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS vendor_address VARCHAR(500)",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS gst NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS grand_total NUMERIC(15, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS creation BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS checked BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_delivery_challan_inwards ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inventory_delivery_challan_inward_items ADD COLUMN IF NOT EXISTS amount NUMERIC(15, 2) NOT NULL DEFAULT 0",
         "ALTER TABLE inventory_unit_of_measures ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
         "ALTER TABLE inventory_stock_groups ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
         "ALTER TABLE inventory_stock_items ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
@@ -80,6 +118,79 @@ def upgrade() -> None:
     )
     for statement in statements:
         op.execute(statement)
+
+    constraints = (
+        (
+            "inventory_indents_department_id_fkey",
+            "inventory_indents",
+            "department_id",
+            "hr_designations",
+            "id",
+            "NO ACTION",
+        ),
+        (
+            "inventory_gate_entries_vendor_id_fkey",
+            "inventory_gate_entries",
+            "vendor_id",
+            "purchase_vendor_creation",
+            "id",
+            "NO ACTION",
+        ),
+        (
+            "inventory_material_receipt_notes_purchase_order_id_fkey",
+            "inventory_material_receipt_notes",
+            "purchase_order_id",
+            "purchase_order",
+            "id",
+            "NO ACTION",
+        ),
+        (
+            "inventory_material_receipt_note_items_fg_product_id_fkey",
+            "inventory_material_receipt_note_items",
+            "fg_product_id",
+            "inventory_stock_items",
+            "id",
+            "SET NULL",
+        ),
+        (
+            "inventory_delivery_challan_inwards_job_worker_id_fkey",
+            "inventory_delivery_challan_inwards",
+            "job_worker_id",
+            "purchase_vendor_creation",
+            "id",
+            "NO ACTION",
+        ),
+    )
+    for constraint_name, table_name, column_name, referenced_table, referenced_column, delete_rule in constraints:
+        op.execute(
+            f"""
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = '{constraint_name}'
+                ) THEN
+                    ALTER TABLE {table_name}
+                    ADD CONSTRAINT {constraint_name}
+                    FOREIGN KEY ({column_name})
+                    REFERENCES {referenced_table} ({referenced_column})
+                    ON DELETE {delete_rule}
+                    NOT VALID;
+                END IF;
+
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM {table_name} source
+                    LEFT JOIN {referenced_table} referenced
+                        ON referenced.{referenced_column} = source.{column_name}
+                    WHERE source.{column_name} IS NOT NULL
+                        AND referenced.{referenced_column} IS NULL
+                ) THEN
+                    ALTER TABLE {table_name}
+                    VALIDATE CONSTRAINT {constraint_name};
+                END IF;
+            END $$;
+            """
+        )
 
 
 def downgrade() -> None:

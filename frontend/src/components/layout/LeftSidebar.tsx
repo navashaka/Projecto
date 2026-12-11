@@ -90,10 +90,10 @@ const menuItems = [
     ]
   },
   {
-    id: 'profile',
-    label: 'Profile',
+    id: 'create organization',
+    label: 'Create Organization',
     submenu: [
-      { id: 'profile', label: 'Profile'}
+      { id: 'create-organization', label: 'Create Organization'}
     ]
   },
   {

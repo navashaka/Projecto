@@ -11,6 +11,7 @@ from sqlalchemy import (
     Time,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -109,6 +110,11 @@ class InventoryStockItem(Base):
         server_default=text("false"),
     )
 
+    hsn_sac_type = Column(
+        String(10),
+        nullable=True,
+    )
+
     gl_account_id = Column(
         Integer,
         ForeignKey("gl_accounts.id"),
@@ -124,6 +130,21 @@ class InventoryStockItem(Base):
     sac_master_id = Column(
         Integer,
         ForeignKey("gl_sac_master.id"),
+        nullable=True,
+    )
+
+    description = Column(
+        String(500),
+        nullable=True,
+    )
+
+    gst_rate = Column(
+        Numeric(5, 2),
+        nullable=True,
+    )
+
+    bom = Column(
+        JSONB,
         nullable=True,
     )
 
@@ -168,7 +189,26 @@ class InventoryIndent(Base):
 
     department_id = Column(
         Integer,
+        ForeignKey("hr_designations.id"),
         nullable=True,
+    )
+
+    total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    creation = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+    )
+
+    approved = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
     )
 
     status = Column(
@@ -284,6 +324,17 @@ class InventoryGateEntry(Base):
         nullable=True,
     )
 
+    vendor_id = Column(
+        Integer,
+        ForeignKey("purchase_vendor_creation.id"),
+        nullable=True,
+    )
+
+    vendor_address = Column(
+        String(500),
+        nullable=True,
+    )
+
     street_no = Column(String(50), nullable=True)
     street_name = Column(String(200), nullable=True)
     city = Column(String(100), nullable=True)
@@ -310,6 +361,18 @@ class InventoryGateEntry(Base):
     scan_copy_path = Column(
         String(500),
         nullable=True,
+    )
+
+    total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    creation = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
     )
 
     created_at = Column(
@@ -366,6 +429,12 @@ class InventoryGateEntryItem(Base):
         server_default=text("0"),
     )
 
+    amount = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
     created_at = Column(
         DateTime,
         nullable=False,
@@ -416,8 +485,24 @@ class InventoryMaterialReceiptNote(Base):
         nullable=True,
     )
 
+    gate_entry_date = Column(
+        Date,
+        nullable=True,
+    )
+
+    gate_entry_time = Column(
+        Time,
+        nullable=True,
+    )
+
     purchase_order_no = Column(
         String(100),
+        nullable=True,
+    )
+
+    purchase_order_id = Column(
+        Integer,
+        ForeignKey("purchase_order.id"),
         nullable=True,
     )
 
@@ -466,6 +551,35 @@ class InventoryMaterialReceiptNote(Base):
     vehicle_no = Column(
         String(50),
         nullable=True,
+    )
+
+    vendor_address = Column(
+        String(500),
+        nullable=True,
+    )
+
+    total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    creation = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+    )
+
+    checked = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+
+    approved = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
     )
 
     status = Column(
@@ -525,6 +639,15 @@ class InventoryMaterialReceiptNoteItem(Base):
         nullable=False,
     )
 
+    fg_product_id = Column(
+        Integer,
+        ForeignKey(
+            "inventory_stock_items.id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+
     quantity = Column(
         Numeric(12, 3),
         nullable=False,
@@ -540,6 +663,12 @@ class InventoryMaterialReceiptNoteItem(Base):
     costing_purpose = Column(
         String(100),
         nullable=True,
+    )
+
+    amount = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
     )
 
     created_at = Column(
@@ -611,6 +740,42 @@ class InventoryDeliveryChallan(Base):
         nullable=True,
     )
 
+    total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    gst = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    grand_total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    creation = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+    )
+
+    checked = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+
+    approved = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+
     status = Column(
         String(20),
         nullable=False,
@@ -677,6 +842,12 @@ class InventoryDeliveryChallanItem(Base):
         server_default=text("0"),
     )
 
+    amount = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
     vendor_invoice_no = Column(
         String(100),
         nullable=True,
@@ -735,6 +906,17 @@ class InventoryDeliveryChallanInward(Base):
         nullable=True,
     )
 
+    job_worker_id = Column(
+        Integer,
+        ForeignKey("purchase_vendor_creation.id"),
+        nullable=True,
+    )
+
+    vendor_address = Column(
+        String(500),
+        nullable=True,
+    )
+
     street_no = Column(String(50), nullable=True)
     street_name = Column(String(200), nullable=True)
     city = Column(String(100), nullable=True)
@@ -776,6 +958,42 @@ class InventoryDeliveryChallanInward(Base):
     eway_bill_date = Column(
         Date,
         nullable=True,
+    )
+
+    total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    gst = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    grand_total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    creation = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+    )
+
+    checked = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+
+    approved = Column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
     )
 
     status = Column(
@@ -840,6 +1058,12 @@ class InventoryDeliveryChallanInwardItem(Base):
 
     gst = Column(
         Numeric(5, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    amount = Column(
+        Numeric(15, 2),
         nullable=False,
         server_default=text("0"),
     )

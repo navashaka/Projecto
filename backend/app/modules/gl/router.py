@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -195,7 +196,13 @@ def delete_journal_entry(record_id: int, db: Session = Depends(get_db)):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _note_routes(path: str, model, create_schema, update_schema, is_credit: bool):
+def _note_routes(
+    path: str,
+    model: type[Any],
+    create_schema: type[BaseModel],
+    update_schema: type[BaseModel],
+    is_credit: bool,
+):
     read_note = service.read_credit_note if is_credit else service.read_debit_note
     create_note = service.create_credit_note if is_credit else service.create_debit_note
     update_note = service.update_credit_note if is_credit else service.update_debit_note
@@ -212,7 +219,7 @@ def _note_routes(path: str, model, create_schema, update_schema, is_credit: bool
         record = _call(lambda: service.get_record(db, model, record_id))
         return _call(lambda: read_note(record, db))
 
-    def create_note_record(payload: create_schema, db: Session = Depends(get_db)):
+    def create_note_record(payload: Any, db: Session = Depends(get_db)):
         return _call(
             lambda: service.create_record(
                 db, lambda: create_note(db, payload.model_dump())
@@ -221,7 +228,7 @@ def _note_routes(path: str, model, create_schema, update_schema, is_credit: bool
 
     def update_note_record(
         record_id: int,
-        payload: update_schema,
+        payload: Any,
         db: Session = Depends(get_db),
     ):
         record = _call(lambda: service.get_record(db, model, record_id))
@@ -248,6 +255,9 @@ def _note_routes(path: str, model, create_schema, update_schema, is_credit: bool
         ("delete", delete_note_record),
     ):
         endpoint.__name__ = f"{action}_{route_name}"
+
+    create_note_record.__annotations__["payload"] = create_schema
+    update_note_record.__annotations__["payload"] = update_schema
 
     router.add_api_route(path, list_notes, methods=["GET"])
     router.add_api_route(f"{path}/{{record_id}}", get_note, methods=["GET"])

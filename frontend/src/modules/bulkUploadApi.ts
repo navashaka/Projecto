@@ -28,7 +28,7 @@ export type BulkUploadRow = {
     | 'gl-transaction'
     | 'production-product'
     | 'production-entry'
-    | 'profile'
+    | 'create-organization'
   resource?: string
   module?: string
   payload: Record<string, unknown>

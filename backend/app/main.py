@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
@@ -8,13 +9,8 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.api.v1.router import router as api_v1_router
 from app.core.database import Base, engine
-from app.hr.recruitment.models import UserEnquiry  # noqa: F401
-from app.modules.profile.models import Profile  # noqa: F401
 from app.modules.profile.router import router as profile_router
 from app.modules.production.router import router as production_router
-
-
-Base.metadata.create_all(bind=engine)
 
 
 class UserEnquiryPayload(BaseModel):
@@ -134,7 +130,13 @@ class UserEnquiryPayload(BaseModel):
     )
 
 
-app = FastAPI(title="Projecto API")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(title="Projecto API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -146,11 +148,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def startup() -> None:
-    Base.metadata.create_all(bind=engine)
 
 
 @app.post("/api/enquiries")

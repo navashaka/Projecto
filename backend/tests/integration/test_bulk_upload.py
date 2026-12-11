@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 import tempfile
 
@@ -8,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     Date,
+    DateTime,
     JSON,
     Integer,
     MetaData,
@@ -56,7 +58,7 @@ from app.modules.gl.models import (
     JournalEntry,
     JournalEntryItem,
 )
-from app.modules.module_forms.router import FORMS, _table
+from app.modules.module_forms.router import FORMS, _table, router as module_forms_router
 from app.modules.production.models import (
     Production,
     ProductionConsumption,
@@ -95,13 +97,15 @@ def module_form_column_type(name: str):
         return Integer()
     if name in {"number_of_decimals", "default_credit_days", "item_count", "sl_no"}:
         return Integer()
+    if name == "indent_date":
+        return DateTime()
     if name == "date" or name.endswith("_date"):
         return Date()
     if name == "time" or name.endswith("_time"):
         return Time()
     if any(term in name for term in ("applicable", "enabled", "required", "reconciled", "is_active")):
         return Boolean()
-    if any(term in name for term in ("amount", "rate", "quantity", "qty", "total", "balance", "limit")):
+    if any(term in name for term in ("amount", "rate", "quantity", "qty", "total", "balance", "limit", "gst")):
         return Numeric(15, 2)
     return String(255)
 
@@ -229,6 +233,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
 
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
+        app.include_router(module_forms_router, prefix="/api/v1")
         app.include_router(purchases_router, prefix="/api/v1")
         app.dependency_overrides[get_db] = test_db
         try:
@@ -272,6 +277,88 @@ def module_forms_client_and_session() -> Iterator[
                     )
                     columns_by_table[child_table].add("form_payload")
 
+        inventory_columns = {
+            "inventory_stock_items": {
+                "hsn_sac_type",
+                "hsn_master_id",
+                "sac_master_id",
+                "description",
+                "gst_rate",
+                "bom",
+            },
+            "inventory_indents": {
+                "total",
+                "creation",
+                "checked",
+                "approved",
+                "status",
+            },
+            "inventory_gate_entries": {
+                "vendor_name",
+                "vendor_address",
+                "vendor_id",
+                "total",
+                "creation",
+                "approved",
+                "status",
+            },
+            "inventory_gate_entry_items": {"amount"},
+            "inventory_material_receipt_notes": {
+                "gate_entry_date",
+                "gate_entry_time",
+                "purchase_order_no",
+                "purchase_order_date",
+                "purchase_order_id",
+                "vendor_address",
+                "total",
+                "creation",
+                "checked",
+                "approved",
+                "status",
+            },
+            "inventory_material_receipt_note_items": {
+                "amount",
+                "fg_product_id",
+            },
+            "inventory_delivery_challans": {
+                "total",
+                "gst",
+                "grand_total",
+                "creation",
+                "checked",
+                "approved",
+                "status",
+            },
+            "inventory_delivery_challan_items": {"amount"},
+            "inventory_delivery_challan_inwards": {
+                "job_worker",
+                "job_worker_id",
+                "vendor_address",
+                "total",
+                "gst",
+                "grand_total",
+                "creation",
+                "checked",
+                "approved",
+                "status",
+            },
+            "inventory_delivery_challan_inward_items": {"amount"},
+            "purchase_vendor_creation": {
+                "street_no",
+                "street_name",
+                "city",
+                "state",
+                "country",
+                "pin",
+            },
+            "purchase_order": {
+                "purchase_order_no",
+                "purchase_order_date",
+            },
+        }
+        for table_name, column_names in inventory_columns.items():
+            columns_by_table.setdefault(table_name, set()).update(column_names)
+
         tables = {}
         for table_name, column_names in columns_by_table.items():
             columns = [Column("id", Integer, primary_key=True)]
@@ -295,6 +382,7 @@ def module_forms_client_and_session() -> Iterator[
                         values[column.name] = {}
                     elif isinstance(column.type, String) and (
                         column.name in {"name", "symbol", "account_number"}
+                        or column.name == "department"
                         or column.name.endswith("_name")
                         or column.name.endswith("_code")
                         or column.name.endswith("_no")
@@ -312,6 +400,7 @@ def module_forms_client_and_session() -> Iterator[
 
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
+        app.include_router(module_forms_router, prefix="/api/v1")
         app.dependency_overrides[get_db] = test_db
         try:
             with TestClient(app) as client:
@@ -372,7 +461,9 @@ def valid_module_form_payload(module: str, resource: str) -> dict[str, str]:
             value = "Not Applicable"
         else:
             column_type = module_form_column_type(column_name)
-            if isinstance(column_type, Date):
+            if isinstance(column_type, DateTime):
+                value = "2026-12-01T09:00:00"
+            elif isinstance(column_type, Date):
                 value = "2026-12-01"
             elif isinstance(column_type, Time):
                 value = "09:00"
@@ -388,7 +479,9 @@ def valid_module_form_payload(module: str, resource: str) -> dict[str, str]:
         _, _, child_aliases = config.children
         for key, column_name in child_aliases.items():
             column_type = module_form_column_type(column_name)
-            if isinstance(column_type, Date):
+            if isinstance(column_type, DateTime):
+                value = "2026-12-01T09:00:00"
+            elif isinstance(column_type, Date):
                 value = "2026-12-01"
             elif isinstance(column_type, Time):
                 value = "09:00"
@@ -444,6 +537,223 @@ def test_each_generic_module_form_resource_persists(
         for table_name, expected_count in expected_child_counts.items():
             table = _table(table_name, db.get_bind())
             assert db.scalar(select(func.count()).select_from(table)) == expected_count
+
+
+def test_inventory_multi_item_totals_and_gate_derivation(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    gate_payload = {
+        "gateNumber": "GE-TEST",
+        "date": "2026-12-01",
+        "entryTime": "09:30",
+        "vendorInvoiceNumber": "VIN-1",
+        "vendorInvoiceDate": "2026-12-01",
+        "vendorName": "1",
+        "address": "",
+        "transporterName": "Transporter",
+        "vehicleNumber": "AP01AA0001",
+        "creation": "Yes",
+        "items": [
+            {"item": "1", "quantity": "2", "rate": "5"},
+            {"item": "1", "quantity": "4", "rate": "5"},
+        ],
+    }
+
+    gate_response = client.post(
+        "/api/v1/module-forms/inventory/gate-entries",
+        json={"payload": gate_payload},
+    )
+    assert gate_response.status_code == 201, gate_response.text
+    gate = gate_response.json()
+    assert gate["payload"]["total"] == 30
+    assert gate["payload"]["vendorName"] == 1
+    assert len(gate["payload"]["items"]) == 2
+    assert [item["amount"] for item in gate["payload"]["items"]] == [10, 20]
+
+    mrn_payload = {
+        "gateEntryNumber": str(gate["id"]),
+        "purchaseOrderNumber": "1",
+        "vendorInvoiceNumber": "OVERRIDE",
+        "address": "Edited MRN Address",
+        "creation": "Yes",
+        "checked": "No",
+        "approved": "No",
+        "items": [
+            {"item": "1", "quantity": "2", "rate": "5", "fgProduct": "1"},
+            {"item": "1", "quantity": "4", "rate": "5", "fgProduct": "1"},
+        ],
+    }
+    mrn_response = client.post(
+        "/api/v1/module-forms/inventory/material-receipt-notes",
+        json={"payload": mrn_payload},
+    )
+    assert mrn_response.status_code == 201, mrn_response.text
+    mrn = mrn_response.json()
+    assert mrn["payload"]["vendorInvoiceNumber"] == "VIN-1"
+    assert mrn["payload"]["address"] == "Edited MRN Address"
+    assert mrn["payload"]["purchaseOrderNumber"] == 1
+    assert mrn["payload"]["total"] == 30
+    assert len(mrn["payload"]["items"]) == 2
+
+    update_response = client.put(
+        f"/api/v1/module-forms/inventory/gate-entries/{gate['id']}",
+        json={
+            "payload": {
+                **gate_payload,
+                "items": [{"item": "1", "quantity": "3", "rate": "7"}],
+            }
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    updated = update_response.json()
+    assert updated["payload"]["total"] == 21
+    assert len(updated["payload"]["items"]) == 1
+
+
+def test_stock_item_hsn_sac_reflection_and_deduplication(
+    module_forms_client_and_session,
+) -> None:
+    client, sessions = module_forms_client_and_session
+    hsn_payload = {
+        "nameOfItem": "HSN Item",
+        "unitOfMeasurement": "1",
+        "underGroup": "1",
+        "selectCosting": "Yes",
+        "glAccount": "1",
+        "hsnSacType": "HSN",
+        "createHsnSac": "NEW-HSN",
+        "createDescription": "HSN Description",
+        "createGstRate": "18",
+        "bom": '{"components":[{"item":"Raw Material","quantity":1}]}',
+    }
+    hsn_response = client.post(
+        "/api/v1/module-forms/inventory/stock-items",
+        json={"payload": hsn_payload},
+    )
+    assert hsn_response.status_code == 201, hsn_response.text
+    hsn_record = hsn_response.json()
+    assert hsn_record["payload"]["description"] == "HSN Description"
+    assert hsn_record["payload"]["gstRate"] == 18
+    hsn_value = hsn_record["payload"]["hsnSac"]
+    assert hsn_value.startswith("HSN:")
+
+    sac_payload = {
+        **hsn_payload,
+        "nameOfItem": "SAC Item",
+        "hsnSacType": "SAC",
+        "createHsnSac": "NEW-SAC",
+        "createDescription": "SAC Description",
+        "createGstRate": "12",
+    }
+    sac_response = client.post(
+        "/api/v1/module-forms/inventory/stock-items",
+        json={"payload": sac_payload},
+    )
+    assert sac_response.status_code == 201, sac_response.text
+    sac_record = sac_response.json()
+    assert sac_record["payload"]["description"] == "SAC Description"
+    assert sac_record["payload"]["gstRate"] == 12
+    sac_value = sac_record["payload"]["hsnSac"]
+    assert sac_value.startswith("SAC:")
+
+    selected_hsn_payload = {
+        **hsn_payload,
+        "nameOfItem": "Selected HSN Item",
+        "hsnSac": hsn_value,
+        "createHsnSac": "",
+        "createDescription": "",
+        "createGstRate": "",
+    }
+    selected_hsn_response = client.post(
+        "/api/v1/module-forms/inventory/stock-items",
+        json={"payload": selected_hsn_payload},
+    )
+    assert selected_hsn_response.status_code == 201, selected_hsn_response.text
+    selected_hsn = selected_hsn_response.json()
+    assert selected_hsn["payload"]["description"] == "HSN Description"
+    assert selected_hsn["payload"]["gstRate"] == 18
+
+    duplicate_hsn_payload = {
+        **hsn_payload,
+        "nameOfItem": "Duplicate HSN Item",
+        "createHsnSac": "new-hsn",
+        "createDescription": "Other Description",
+        "createGstRate": "5",
+    }
+    duplicate_hsn_response = client.post(
+        "/api/v1/module-forms/inventory/stock-items",
+        json={"payload": duplicate_hsn_payload},
+    )
+    assert duplicate_hsn_response.status_code == 201, duplicate_hsn_response.text
+
+    lookup_response = client.get(
+        "/api/v1/module-forms/inventory/lookups/hsn-sac-masters"
+    )
+    assert lookup_response.status_code == 200
+    lookup = lookup_response.json()
+    hsn_option = next(option for option in lookup if option["id"] == hsn_value)
+    sac_option = next(option for option in lookup if option["id"] == sac_value)
+    assert hsn_option["description"] == "HSN Description"
+    assert hsn_option["gstRate"] == 18
+    assert sac_option["description"] == "SAC Description"
+    assert sac_option["gstRate"] == 12
+
+    with sessions() as db:
+        hsn_table = _table("gl_hsn_master", db.get_bind())
+        sac_table = _table("gl_sac_master", db.get_bind())
+        assert db.scalar(
+            select(func.count()).select_from(hsn_table).where(
+                func.lower(hsn_table.c.hsn_code) == "new-hsn"
+            )
+        ) == 1
+        assert db.scalar(
+            select(func.count()).select_from(sac_table).where(
+                func.lower(sac_table.c.sac_code) == "new-sac"
+            )
+        ) == 1
+
+
+def test_indent_confirmation_generates_number_and_server_timestamp(
+    module_forms_client_and_session,
+) -> None:
+    client, sessions = module_forms_client_and_session
+    before = datetime.now()
+    response = client.post(
+        "/api/v1/module-forms/inventory/indents",
+        json={
+            "payload": {
+                "indentNumber": "MANUAL-NUMBER",
+                "indentDate": "2000-01-01",
+                "indentTime": "00:00:00",
+                "department": "1",
+                "items": [{"item": "1", "quantity": "3"}],
+                "total": "30",
+                "creation": "Yes",
+                "approved": "No",
+            }
+        },
+    )
+    after = datetime.now()
+
+    assert response.status_code == 201, response.text
+    record = response.json()
+    assert record["payload"]["indentNumber"].startswith("IND-")
+    assert record["payload"]["indentNumber"] != "MANUAL-NUMBER"
+    indent_date = datetime.fromisoformat(str(record["payload"]["indentDate"]))
+    assert before <= indent_date <= after, (
+        f"before={before!r}, indent_date={indent_date!r}, after={after!r}"
+    )
+    assert record["payload"]["department"] == 1
+    assert len(record["payload"]["items"]) == 1
+
+    with sessions() as db:
+        table = _table("inventory_indents", db.get_bind())
+        saved = db.execute(
+            select(table).where(table.c.id == record["id"])
+        ).mappings().one()
+        assert saved["indent_no"] == record["payload"]["indentNumber"]
+        assert before <= saved["indent_date"] <= after
 
 
 def test_each_hr_template_persists_through_bulk_upload(client_and_session) -> None:

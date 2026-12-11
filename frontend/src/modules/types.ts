@@ -1,4 +1,4 @@
-export type ModuleId = 'hr' | 'gl' | 'ar' | 'inventory' | 'purchase' | 'bank' | 'profile' | 'production'
+export type ModuleId = 'hr' | 'gl' | 'ar' | 'inventory' | 'purchase' | 'bank' | 'create organization' | 'production'
 
 export type ModulePageSelection = {
   module: ModuleId
@@ -18,6 +18,9 @@ export type ModulePageField = {
   }
   required?: boolean
   uppercase?: boolean
+  readOnly?: boolean
+  defaultValue?: string
+  columnClass?: string
   visibleWhen?: Array<{
     field: string
     values: string[]

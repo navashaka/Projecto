@@ -23,8 +23,10 @@ export type ModuleFormRecord = {
 }
 
 export type ModuleFormLookup = {
-  id: number
+  id: number | string
   label: string
+  description?: string | null
+  gstRate?: number | string | null
 }
 
 export type DesignationRecord = {
@@ -347,12 +349,12 @@ export const getModuleFormLookups = (module: ModuleId, resource: string) =>
       .then((response) => response.data)
   )
 
-export const uploadModuleFormFile = (file: File) =>
+export const uploadModuleFormFile = (module: ModuleId, file: File) =>
   request(() => {
     const formData = new FormData()
     formData.append('file', file)
     return moduleFormsApi
-      .post<{ path: string }>('/api/v1/module-forms/gl/uploads', formData, {
+      .post<{ path: string }>(`/api/v1/module-forms/${module}/uploads`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       })
       .then((response) => response.data)

@@ -26,7 +26,7 @@ const MainContent = ({ selection, onSelectPage }: MainContentProps) => {
     purchase: purchasePages,
     bank: bankPages,
     production: productionPages,
-    profile: { profile: ProfilePage },
+    'create organization': { 'create-organization': ProfilePage },
   }
   const SelectedPage = selection
     ? pageRegistry[selection.module]?.[selection.page]

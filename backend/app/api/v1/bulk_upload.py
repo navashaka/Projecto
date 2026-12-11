@@ -10,7 +10,6 @@ from app.hr.attendance import service as attendance_service
 from app.hr.attendance.schemas import AttendanceCreate
 from app.hr.forms.models import HRFormRecord
 from app.hr.forms.router import _validate_payload
-from app.hr.recruitment.models import UserEnquiry
 from app.hr.recruitment.schemas import UserEnquiryCreate
 from app.hr.recruitment.service import UserEnquiryService
 from app.modules.bank.models import (

@@ -164,7 +164,7 @@ const ProfilePage = () => {
   }
 
   return (
-    <ModulePageFrame module="profile" page="Profile">
+    <ModulePageFrame module="create organization" page="Create Organization">
       <div className="alert alert-info" role="status">
         Profile records are loaded and saved through the Profile API.
       </div>

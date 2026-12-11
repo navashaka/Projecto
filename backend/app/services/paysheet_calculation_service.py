@@ -4,9 +4,9 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.models.attendance import Attendance
-from app.models.employment import Employment
-from app.models.salary_details import SalaryDetails as Salary
+from app.hr.attendance.models import Attendance
+from app.hr.forms.models import HRFormRecord
+from app.hr.salary_details.models import SalaryDetails as Salary
 
 
 def generate_paysheet_data(
@@ -15,9 +15,13 @@ def generate_paysheet_data(
     salary_month: date,
 ):
     employment = (
-        db.query(Employment)
-        .filter(Employment.employee_code == employee_code)
-        .order_by(Employment.id.desc())
+        db.query(HRFormRecord)
+        .filter(
+            HRFormRecord.form_type == "on-employment",
+            HRFormRecord.payload["employeeCode"].as_string()
+            == str(employee_code),
+        )
+        .order_by(HRFormRecord.id.desc())
         .first()
     )
 
@@ -123,13 +127,14 @@ def generate_paysheet_data(
         - total_deductions
     )
 
+    employment_payload = employment.payload
+
     return {
-        "employee_code": employee_code,
         "salary_month": salary_month,
-        "employee_code": employment.employee_code,
-        "employee_name": employment.bank_account_name,
-        "designation": employment.designation,
-        "department": employment.department,
+        "employee_code": str(employment_payload.get("employeeCode", employee_code)),
+        "employee_name": employment_payload.get("accountName"),
+        "designation": employment_payload.get("designation"),
+        "department": employment_payload.get("department"),
         "date_of_joining": None,
         "total_days": total_days,
         "present_days": attendance.net_present_days,

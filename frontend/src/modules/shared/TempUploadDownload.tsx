@@ -33,7 +33,7 @@ import type { ModuleId } from '../types'
 import { submitBulkUpload, type BulkUploadRow } from '../bulkUploadApi'
 import ModulePageFrame from './ModulePageFrame'
 import {
-  templateForms,
+  templateFormCatalogDownload,
   templateModuleNames,
   type TemplateForm
 } from './templateFormCatalog'
@@ -158,7 +158,7 @@ const viewRecords = async (
     throw new Error(`Viewing is not configured for ${form.title}.`)
   }
 
-  if (module === 'profile') return getProfiles()
+  if (module === 'create organization') return getProfiles()
 
   const targetModule = form.targetModule ?? module
   const resource = form.targetResource ?? getModuleFormResource(targetModule, form.title)
@@ -490,7 +490,39 @@ const validateImportRow = async (
     return
   }
 
-  if (module === 'profile') return
+  if (module === 'inventory') {
+    if (form.id === 'gate-entry' && row.scanCopy?.trim()) {
+      throw new Error(
+        'Scan copies cannot be imported from Excel. Leave scanCopy blank and add the file from the Gate Entry form.'
+      )
+    }
+    if (form.headers.includes('items')) {
+      const items = jsonObjectArray(row, 'items')
+      if (!items.length) throw new Error('items must contain at least one item row.')
+      if (
+        items.some(
+          (item) =>
+            !String(item.item ?? '').trim() ||
+            !Number.isFinite(Number(item.quantity)) ||
+            Number(item.quantity) < 0
+        )
+      ) {
+        throw new Error('Each item row needs an item and a non-negative quantity.')
+      }
+    }
+    if (form.id === 'stock-item' && row.bom?.trim()) {
+      try {
+        const bom = JSON.parse(row.bom)
+        if (!bom || typeof bom !== 'object' || Array.isArray(bom)) {
+          throw new Error()
+        }
+      } catch {
+        throw new Error('bom must contain a valid JSON object.')
+      }
+    }
+  }
+
+  if (module === 'create organization') return
 
   if (module === 'gl' && glTransactionResources[form.id]) {
     if (form.id === 'contra-entry') {
@@ -748,9 +780,9 @@ const prepareRow = async (
     return prepareBankRow(form, row)
   }
 
-  if (module === 'profile') {
+  if (module === 'create organization') {
     return {
-      operation: 'profile',
+      operation: 'create-organization',
       payload: Object.fromEntries(
         Object.entries(row).map(([key, value]) => [toSnakeCase(key), value || null])
       )
@@ -896,7 +928,7 @@ const downloadTemplate = (module: ModuleId, form: TemplateForm) => {
 }
 
 const TempUploadDownload = ({ module }: Props) => {
-  const forms = templateForms[module]
+  const forms = templateFormCatalogDownload[module]
   const [selectedFormId, setSelectedFormId] = useState(forms[0]?.id ?? '')
   const [activeAction, setActiveAction] = useState<'upload' | 'view' | null>(null)
   const [file, setFile] = useState<File | null>(null)

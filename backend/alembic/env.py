@@ -23,7 +23,8 @@ for model_file in sorted(model_root.rglob("*.py")):
 target_metadata = Base.metadata
 
 
-def include_object(object_, name, type_, reflected, compare_to):
+def include_object(_object, _name, _type, reflected, compare_to):
+    _ = _object, _name, _type
     if reflected and compare_to is None:
         return False
     return True
