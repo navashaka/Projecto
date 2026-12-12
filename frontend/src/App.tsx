@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import Header from './components/layout/Header'
 import LeftSidebar from './components/layout/LeftSidebar'
@@ -10,6 +10,16 @@ import type { ModuleId, ModulePageSelection } from './modules/types'
 function App() {
   const [selectedPage, setSelectedPage] =
     useState<ModulePageSelection | null>(null)
+
+  useEffect(() => {
+    if (window.location.hash === '#candidate-enquiry') {
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${window.location.search}`
+      )
+    }
+  }, [])
 
   const openTemplateTools = (module: ModuleId) => {
     setSelectedPage({ module, page: 'template-upload-download' })

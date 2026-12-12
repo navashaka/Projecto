@@ -31,6 +31,7 @@ import {
   type ModuleFormRecord
 } from '../moduleFormsApi'
 import ModulePageFrame from './ModulePageFrame'
+import CandidateEnquiryEmail from '../../components/auth/CandidateEnquiryEmail'
 import type { ModuleId, ModulePageField } from '../types'
 
 type ModuleDataPageProps = {
@@ -196,6 +197,7 @@ const ModuleDataPage = ({
   const isTravellingAdvance = module === 'hr' && title === 'Travelling Advance'
   const isCandidateEnquiry = module === 'hr' && title === 'Candidate Enquiry'
   const isOnEmployment = module === 'hr' && title === 'On Employment'
+
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
   const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
   const isHRRecordForm = Boolean(hrFormType)
@@ -862,6 +864,8 @@ const ModuleDataPage = ({
 
   const content = (
     <>
+      {isCandidateEnquiry && <CandidateEnquiryEmail />}
+
       {isTravellingAdvance ? (
         <>
           <div className="alert alert-info" role="status">
