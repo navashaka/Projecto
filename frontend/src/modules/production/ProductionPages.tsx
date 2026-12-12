@@ -5,17 +5,20 @@ import {
   createProduction,
   createProductionEntry,
   deleteProduction,
+  getProduction,
   getProductionEntries,
   getProductions,
   updateProduction,
   type ProductionEntryRecord,
+  type ProductionInputItem,
   type ProductionPayload,
   type ProductionRecord
 } from './api'
+import { getGLLookups, type GLLookup } from '../gl/glTransactionsApi'
 
 const fields: ModulePageField[] = [
   {
-    name: 'product',
+    name: 'outputProductName',
     label: 'Name of Output Product',
     section: 'Product Details',
     required: true,
@@ -23,11 +26,6 @@ const fields: ModulePageField[] = [
   { name: 'uom', label: 'UOM' },
   { name: 'hsn', label: 'Select HSN' },
   { name: 'costElement', label: 'Select Cost Element' },
-
-  { name: 'inputItem1', label: 'Input Item 1', section: 'Input Items' },
-  { name: 'inputItem2', label: 'Input Item 2' },
-  { name: 'inputItem3', label: 'Input Item 3' },
-
   {
     name: 'productionProduct',
     label: 'Select Name of Output Product',
@@ -39,23 +37,100 @@ const fields: ModulePageField[] = [
   { name: 'shiftC', label: 'Shift C Qty', type: 'number' },
   { name: 'totalQty', label: 'Total Qty', type: 'number' },
 
-  {
-    name: 'inputItemQtyConsumed',
-    label: 'Input Item Qty Consumed',
-    section: 'Input Consumption',
-    type: 'number',
-  },
 ]
 
-const productFields = fields.slice(0, 7)
-const entryFields = fields.slice(7)
-const inputItemNames = ['inputItem1', 'inputItem2', 'inputItem3'] as const
+const productFields = fields.slice(0, 4)
+const entryFields = fields.slice(4)
+
+type ConsumptionDraft = {
+  inputItemId: string
+  quantity: string
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+const isProductionInputItem = (value: unknown): value is ProductionInputItem =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.id) &&
+  typeof value.input_item_name === 'string'
+
+const getSavedInputItems = (value: unknown): ProductionInputItem[] => {
+  if (!Array.isArray(value) || !value.every(isProductionInputItem)) {
+    throw new Error('Production API returned invalid input item data.')
+  }
+  return value
+}
+
+const isProductionRecord = (value: unknown): value is ProductionRecord =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.id) &&
+  typeof value.output_product_name === 'string' &&
+  Array.isArray(value.input_items) &&
+  value.input_items.every(isProductionInputItem)
+
+const getSavedProductionRecord = (value: unknown): ProductionRecord => {
+  if (!isProductionRecord(value)) {
+    throw new Error('Production API returned an invalid output product.')
+  }
+  return value
+}
+
+const getSavedProductionRecords = (value: unknown): ProductionRecord[] => {
+  if (!Array.isArray(value) || !value.every(isProductionRecord)) {
+    throw new Error('Production API returned invalid output products.')
+  }
+  return value
+}
+
+const isNumericValue = (value: unknown): value is number | string =>
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
+
+const isProductionEntryRecord = (value: unknown): value is ProductionEntryRecord =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.id) &&
+  Number.isSafeInteger(value.production_id) &&
+  typeof value.production_date === 'string' &&
+  isNumericValue(value.shift_a) &&
+  isNumericValue(value.shift_b) &&
+  isNumericValue(value.shift_c) &&
+  isNumericValue(value.total_qty) &&
+  Array.isArray(value.consumption) &&
+  value.consumption.every((item) =>
+    isRecord(item) &&
+    Number.isSafeInteger(item.id) &&
+    typeof item.input_item_name === 'string' &&
+    isNumericValue(item.qty_consumed)
+  )
+
+const getSavedProductionEntries = (value: unknown): ProductionEntryRecord[] => {
+  if (!Array.isArray(value) || !value.every(isProductionEntryRecord)) {
+    throw new Error('Production API returned invalid production entries.')
+  }
+  return value
+}
+
+const createConsumptionDrafts = (
+  inputItems: ProductionInputItem[]
+): ConsumptionDraft[] =>
+  inputItems.map((item) => ({
+    inputItemId: String(item.id),
+    quantity: '0'
+  }))
 
 export type ProductionForm = 'output-product' | 'production-entry'
 
 const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) => {
   const [products, setProducts] = useState<ProductionRecord[]>([])
   const [entries, setEntries] = useState<ProductionEntryRecord[]>([])
+  const [hsnOptions, setHsnOptions] = useState<GLLookup[]>([])
+  const [costElementOptions, setCostElementOptions] = useState<GLLookup[]>([])
+  const [inputItems, setInputItems] = useState<string[]>([''])
+  const [selectedInputItems, setSelectedInputItems] = useState<ProductionInputItem[]>([])
+  const [consumptionDrafts, setConsumptionDrafts] = useState<ConsumptionDraft[]>([])
+  const [isLoadingInputItems, setIsLoadingInputItems] = useState(false)
+  const [areInputItemsReady, setAreInputItemsReady] = useState(false)
   const [selectedProductId, setSelectedProductId] = useState('')
   const [editingProductId, setEditingProductId] = useState<string | null>(null)
   const [shiftA, setShiftA] = useState('0')
@@ -67,15 +142,13 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
   const [success, setSuccess] = useState('')
   const productFormRef = useRef<HTMLFormElement>(null)
   const entryFormRef = useRef<HTMLFormElement>(null)
+  const inputItemsRequestRef = useRef(0)
 
   const totalQty = (
     (Number(shiftA) || 0) +
     (Number(shiftB) || 0) +
     (Number(shiftC) || 0)
   ).toFixed(2)
-  const selectedProduct = products.find(
-    (product) => String(product.id) === selectedProductId
-  )
 
   useEffect(() => {
     let cancelled = false
@@ -84,15 +157,36 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
       setIsLoading(true)
       setError('')
       try {
-        const loadedProducts = await getProductions()
-        const loadedEntries = await Promise.all(
+        const [productResponse, loadedHsnOptions, loadedCostElementOptions] =
+          await Promise.all([
+            getProductions(),
+            getGLLookups('hsn-codes'),
+            getGLLookups('cost-elements')
+          ])
+        const loadedProducts = getSavedProductionRecords(productResponse)
+        const entryResponses = await Promise.all(
           loadedProducts.map((product) => getProductionEntries(product.id))
         )
+        const loadedEntries = getSavedProductionEntries(entryResponses.flat())
+        const firstProduct = loadedProducts[0]
+        const firstInputItems = firstProduct
+          ? getSavedInputItems(firstProduct.input_items)
+          : []
         if (!cancelled) {
           setProducts(loadedProducts)
           setEntries(loadedEntries.flat())
-          if (loadedProducts.length) {
-            setSelectedProductId(String(loadedProducts[0].id))
+          setHsnOptions(loadedHsnOptions)
+          setCostElementOptions(loadedCostElementOptions)
+          if (firstProduct) {
+            setSelectedProductId(String(firstProduct.id))
+            setSelectedInputItems(firstInputItems)
+            setConsumptionDrafts(createConsumptionDrafts(firstInputItems))
+            setAreInputItemsReady(true)
+          } else {
+            setSelectedProductId('')
+            setSelectedInputItems([])
+            setConsumptionDrafts([])
+            setAreInputItemsReady(false)
           }
         }
       } catch (loadError) {
@@ -111,17 +205,27 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
     void load()
     return () => {
       cancelled = true
+      inputItemsRequestRef.current += 1
     }
   }, [])
 
   const resetProductForm = () => {
     productFormRef.current?.reset()
     setEditingProductId(null)
+    setInputItems([''])
   }
 
   const resetEntryForm = () => {
     entryFormRef.current?.reset()
-    setSelectedProductId(products[0] ? String(products[0].id) : '')
+    const firstProduct = products[0]
+    const firstInputItems = firstProduct
+      ? getSavedInputItems(firstProduct.input_items)
+      : []
+    setSelectedProductId(firstProduct ? String(firstProduct.id) : '')
+    setSelectedInputItems(firstInputItems)
+    setConsumptionDrafts(createConsumptionDrafts(firstInputItems))
+    setAreInputItemsReady(Boolean(firstProduct))
+    setIsLoadingInputItems(false)
     setShiftA('0')
     setShiftB('0')
     setShiftC('0')
@@ -137,15 +241,13 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
       hsn: product.hsn ?? '',
       costElement: product.cost_element ?? ''
     }
-    inputItemNames.forEach((name, index) => {
-      values[name] = product.input_items[index]?.input_item_name ?? ''
-    })
     Object.entries(values).forEach(([name, value]) => {
-      const input = form.querySelector<HTMLInputElement>(
+      const input = form.querySelector<HTMLInputElement | HTMLSelectElement>(
         `[name="${CSS.escape(name)}"]`
       )
       if (input) input.value = value
     })
+    setInputItems(product.input_items.map((item) => item.input_item_name))
 
     setEditingProductId(String(product.id))
     setError('')
@@ -155,8 +257,8 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
   const submitProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
-    const inputItems = inputItemNames
-      .map((name) => String(formData.get(name) ?? '').trim())
+    const savedInputItems = inputItems
+      .map((name) => name.trim())
       .filter(Boolean)
       .map((input_item_name) => ({ input_item_name }))
     const payload: ProductionPayload = {
@@ -164,22 +266,27 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
       uom: String(formData.get('uom') ?? '').trim() || null,
       hsn: String(formData.get('hsn') ?? '').trim() || null,
       cost_element: String(formData.get('costElement') ?? '').trim() || null,
-      input_items: inputItems
+      input_items: savedInputItems
     }
 
     setIsSaving(true)
     setError('')
     setSuccess('')
     try {
-      const saved = editingProductId
+      const savedResponse = editingProductId
         ? await updateProduction(editingProductId, payload)
         : await createProduction(payload)
+      const saved = getSavedProductionRecord(savedResponse)
+      const savedInputItems = getSavedInputItems(saved.input_items)
       setProducts((current) =>
         editingProductId
           ? current.map((product) => product.id === saved.id ? saved : product)
           : [...current, saved]
       )
       setSelectedProductId(String(saved.id))
+      setSelectedInputItems(savedInputItems)
+      setConsumptionDrafts(createConsumptionDrafts(savedInputItems))
+      setAreInputItemsReady(true)
       setSuccess(
         editingProductId
           ? 'Output product updated successfully.'
@@ -197,6 +304,51 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
     }
   }
 
+  const loadSelectedProductInputItems = async (productId: string) => {
+    const requestId = ++inputItemsRequestRef.current
+    setSelectedProductId(productId)
+    setSelectedInputItems([])
+    setConsumptionDrafts([])
+    setAreInputItemsReady(false)
+    setError('')
+
+    const numericProductId = Number(productId)
+    if (!Number.isSafeInteger(numericProductId) || numericProductId <= 0) {
+      setIsLoadingInputItems(false)
+      setError('Select a valid output product.')
+      return
+    }
+
+    setIsLoadingInputItems(true)
+    try {
+      const product = getSavedProductionRecord(await getProduction(numericProductId))
+      if (product.id !== numericProductId) {
+        throw new Error('Production API returned a different output product.')
+      }
+      const savedInputItems = getSavedInputItems(product.input_items)
+      if (requestId !== inputItemsRequestRef.current) return
+
+      setProducts((current) =>
+        current.map((item) => item.id === product.id ? product : item)
+      )
+      setSelectedInputItems(savedInputItems)
+      setConsumptionDrafts(createConsumptionDrafts(savedInputItems))
+      setAreInputItemsReady(true)
+    } catch (loadError) {
+      if (requestId === inputItemsRequestRef.current) {
+        setError(
+          loadError instanceof Error
+            ? `Unable to load input items: ${loadError.message}`
+            : 'Unable to load input items.'
+        )
+      }
+    } finally {
+      if (requestId === inputItemsRequestRef.current) {
+        setIsLoadingInputItems(false)
+      }
+    }
+  }
+
   const removeProduct = async (product: ProductionRecord) => {
     if (!window.confirm('Delete this output product?')) return
 
@@ -208,7 +360,16 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
       const remaining = products.filter((item) => item.id !== product.id)
       setProducts(remaining)
       if (selectedProductId === String(product.id)) {
-        setSelectedProductId(remaining[0] ? String(remaining[0].id) : '')
+        if (remaining[0]) {
+          void loadSelectedProductInputItems(String(remaining[0].id))
+        } else {
+          inputItemsRequestRef.current += 1
+          setSelectedProductId('')
+          setSelectedInputItems([])
+          setConsumptionDrafts([])
+          setAreInputItemsReady(false)
+          setIsLoadingInputItems(false)
+        }
       }
       if (editingProductId === String(product.id)) resetProductForm()
       setSuccess('Output product deleted successfully.')
@@ -226,11 +387,25 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
   const submitEntry = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
-    const consumed = Number(formData.get('inputItemQtyConsumed'))
-    const firstInputItem = selectedProduct?.input_items[0]?.input_item_name
+    if (!areInputItemsReady || !selectedProductId) {
+      setError('Select an output product and wait for its input items to load.')
+      return
+    }
 
-    if (consumed > 0 && !firstInputItem) {
-      setError('Add an input item to this output product before recording consumption.')
+    const consumption = consumptionDrafts.map((draft) => {
+      const item = selectedInputItems.find(
+        (inputItem) => String(inputItem.id) === draft.inputItemId
+      )
+      return item
+        ? { input_item_name: item.input_item_name, qty_consumed: Number(draft.quantity) }
+        : null
+    })
+    if (consumption.some((item) => item === null)) {
+      setError('Select an input item for every consumption row.')
+      return
+    }
+    if (selectedInputItems.length && consumptionDrafts.length === 0) {
+      setError('Add at least one input consumption row.')
       return
     }
 
@@ -238,16 +413,15 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
     setError('')
     setSuccess('')
     try {
-      const saved = await createProductionEntry({
+      const savedResponse = await createProductionEntry({
         production_id: Number(selectedProductId),
         production_date: String(formData.get('productionDate') ?? ''),
         shift_a: Number(formData.get('shiftA')),
         shift_b: Number(formData.get('shiftB')),
         shift_c: Number(formData.get('shiftC')),
-        consumption: firstInputItem
-          ? [{ input_item_name: firstInputItem, qty_consumed: consumed }]
-          : []
+        consumption: consumption.filter((item) => item !== null)
       })
+      const saved = getSavedProductionEntries([savedResponse])[0]
       setEntries((current) => [...current, saved])
       setSuccess('Production entry saved successfully.')
       resetEntryForm()
@@ -304,21 +478,82 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                 <label className="form-label" htmlFor={`production-${field.name}-${index}`}>
                   {field.label}
                 </label>
-                <input
-                  className="form-control"
-                  id={`production-${field.name}-${index}`}
-                  name={field.name}
-                  type={field.type ?? 'text'}
-                  required={field.required ?? true}
-                  onChange={(event) => {
-                    if (field.uppercase) {
-                      event.currentTarget.value = event.currentTarget.value.toUpperCase()
-                    }
-                  }}
-                />
+                {field.name === 'hsn' || field.name === 'costElement' ? (
+                  <select
+                    className="form-select"
+                    id={`production-${field.name}-${index}`}
+                    name={field.name}
+                    required={field.required ?? true}
+                    defaultValue=""
+                  >
+                    <option value="" disabled>
+                      {field.name === 'hsn' ? 'Select HSN' : 'Select Cost Element'}
+                    </option>
+                    {(field.name === 'hsn' ? hsnOptions : costElementOptions).map((option) => (
+                      <option key={option.id} value={option.label}>{option.label}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="form-control"
+                    id={`production-${field.name}-${index}`}
+                    name={field.name}
+                    type={field.type ?? 'text'}
+                    required={field.required ?? true}
+                    onChange={(event) => {
+                      if (field.uppercase) {
+                        event.currentTarget.value = event.currentTarget.value.toUpperCase()
+                      }
+                    }}
+                  />
+                )}
               </div>
             </Fragment>
           ))}
+          <div className="col-12 mt-2">
+            <h3 className="h5 border-bottom pb-2 mb-0">Input Items</h3>
+          </div>
+          {inputItems.map((item, index) => (
+            <div className="col-md-6" key={index}>
+              <label className="form-label" htmlFor={`production-input-item-${index}`}>
+                Input Item
+              </label>
+              <div className="input-group">
+                <input
+                  className="form-control"
+                  id={`production-input-item-${index}`}
+                  value={item}
+                  onChange={(event) => {
+                    const inputItemName = event.currentTarget.value
+                    setInputItems((current) =>
+                      current.map((value, itemIndex) =>
+                        itemIndex === index ? inputItemName : value
+                      )
+                    )
+                  }}
+                />
+                <button
+                  className="btn btn-outline-danger"
+                  type="button"
+                  aria-label="Remove input item"
+                  onClick={() => setInputItems((current) =>
+                    current.filter((_, itemIndex) => itemIndex !== index)
+                  )}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="col-12">
+            <button
+              className="btn btn-outline-primary"
+              type="button"
+              onClick={() => setInputItems((current) => [...current, ''])}
+            >
+              Add Input Item
+            </button>
+          </div>
           <div className="col-12">
             <button className="btn btn-primary" type="submit" disabled={isSaving}>
               {isSaving ? 'Saving…' : editingProductId ? 'Update Output Product' : 'Add Output Product'}
@@ -336,13 +571,14 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
             <thead>
               <tr>
                 {productFields.map((field) => <th key={field.name} scope="col">{field.label}</th>)}
+                <th scope="col">Input Items</th>
                 <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
               {products.length === 0 ? (
                 <tr>
-                  <td className="text-center text-muted py-4" colSpan={productFields.length + 1}>
+                  <td className="text-center text-muted py-4" colSpan={productFields.length + 2}>
                     {isLoading ? 'Loading output products…' : 'No output products have been added.'}
                   </td>
                 </tr>
@@ -352,9 +588,7 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                   <td>{product.uom ?? ''}</td>
                   <td>{product.hsn ?? ''}</td>
                   <td>{product.cost_element ?? ''}</td>
-                  {inputItemNames.map((name, index) => (
-                    <td key={name}>{product.input_items[index]?.input_item_name ?? ''}</td>
-                  ))}
+                  <td>{product.input_items.map((item) => item.input_item_name).join(', ')}</td>
                   <td>
                     <button
                       className="btn btn-sm btn-outline-primary"
@@ -407,7 +641,10 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                     name={field.name}
                     value={selectedProductId}
                     required={field.required ?? true}
-                    onChange={(event) => setSelectedProductId(event.currentTarget.value)}
+                    onChange={(event) => {
+                      const productId = event.currentTarget.value
+                      void loadSelectedProductInputItems(productId)
+                    }}
                   >
                     <option value="" disabled>Select an output product</option>
                     {products.map((product) => (
@@ -448,21 +685,105 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                     }}
                   />
                 )}
-                {field.name === 'inputItemQtyConsumed' && (
-                  <div className="form-text">
-                    {selectedProduct?.input_items[0]
-                      ? `Recorded against ${selectedProduct.input_items[0].input_item_name}.`
-                      : 'Configure an input item on the output product to record consumption.'}
-                  </div>
-                )}
               </div>
             </Fragment>
           ))}
+          {isLoadingInputItems && (
+            <div className="col-12" role="status">Loading input items…</div>
+          )}
+          {selectedInputItems.length ? (
+            <div className="col-12">
+              <h3 className="h5 border-bottom pb-2 mb-0 mt-2">Input Consumption</h3>
+              {consumptionDrafts.map((draft, index) => (
+                <div className="row g-3 align-items-end mt-1" key={index}>
+                  <div className="col-md-5">
+                    <label className="form-label" htmlFor={`consumption-item-${index}`}>
+                      Input Item
+                    </label>
+                    <select
+                      className="form-select"
+                      id={`consumption-item-${index}`}
+                      value={draft.inputItemId}
+                      required
+                      onChange={(event) => {
+                        const inputItemId = event.currentTarget.value
+                        setConsumptionDrafts((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, inputItemId }
+                              : item
+                          )
+                        )
+                      }}
+                    >
+                      <option value="">Select an input item</option>
+                      {selectedInputItems.map((item) => (
+                        <option key={item.id} value={item.id}>{item.input_item_name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label" htmlFor={`consumption-quantity-${index}`}>
+                      Quantity Consumed
+                    </label>
+                    <input
+                      className="form-control"
+                      id={`consumption-quantity-${index}`}
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      required
+                      value={draft.quantity}
+                      onChange={(event) => {
+                        const quantity = event.currentTarget.value
+                        setConsumptionDrafts((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, quantity }
+                              : item
+                          )
+                        )
+                      }}
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <button
+                      className="btn btn-outline-danger"
+                      type="button"
+                      disabled={consumptionDrafts.length === 1}
+                      aria-label="Remove consumption row"
+                      onClick={() => setConsumptionDrafts((current) =>
+                        current.filter((_, itemIndex) => itemIndex !== index)
+                      )}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <button
+                className="btn btn-outline-primary mt-3"
+                type="button"
+                onClick={() => setConsumptionDrafts((current) => [
+                  ...current,
+                  { inputItemId: '', quantity: '0' }
+                ])}
+              >
+                Add Input Item
+              </button>
+            </div>
+          ) : (
+            <div className="col-12 form-text">
+              {selectedProductId && areInputItemsReady
+                ? 'No input items are configured for this output product.'
+                : 'Select an output product to load its input items.'}
+            </div>
+          )}
           <div className="col-12">
             <button
               className="btn btn-primary"
               type="submit"
-              disabled={isSaving || products.length === 0}
+              disabled={isSaving || products.length === 0 || !areInputItemsReady || isLoadingInputItems}
             >
               {isSaving ? 'Saving…' : 'Add Production Entry'}
             </button>
@@ -479,7 +800,7 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                 <th scope="col">Shift B Qty</th>
                 <th scope="col">Shift C Qty</th>
                 <th scope="col">Total Qty</th>
-                <th scope="col">Input Item Qty Consumed</th>
+                <th scope="col">Input Item / Quantity Consumed</th>
               </tr>
             </thead>
             <tbody>

@@ -24,6 +24,7 @@ const menuItems = [
     label: 'GL',
     submenu: [
       { id: 'tax-type', label: 'Tax Type' },
+      { id: 'cost-element', label: 'Cost Element' },
       { id: 'group', label: 'Group' },
       { id: 'gl-account', label: 'GL Account' },
       { id: 'tax-applicability', label: 'Tax Applicability' },

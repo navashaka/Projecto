@@ -292,7 +292,7 @@ export const getHREmployeeByCode = async (employeeCode: string) =>
       designation?: string
       department?: string
     }>(
-      `/api/v1/hr/forms/employees/by-code/${encodeURIComponent(employeeCode)}`
+      `/api/v1/hr/forms/on-employment/by-code/${encodeURIComponent(employeeCode)}`
     )
     .then((response) => response.data)
 

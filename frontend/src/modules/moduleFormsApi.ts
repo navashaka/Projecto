@@ -140,6 +140,16 @@ export type AttendancePayload = {
   cost_item_1: string | null
 }
 
+// Cost Element
+export type CostElementRecord = {
+  id: number
+  name: string
+}
+
+export type CostElementPayload = {
+  name: string
+}
+
 const resourceByTitle: Partial<Record<ModuleId, Record<string, string>>> = {
   inventory: {
     'Unit of Measurement': 'units',
@@ -207,6 +217,7 @@ const designationsPath = '/api/v1/hr/designations/'
 const companyHolidaysPath = '/api/v1/company-holidays/'
 const salaryDetailsPath = '/api/v1/salary-details/'
 const attendancePath = '/api/v1/attendance/'
+const costElementsPath = '/api/v1/gl-transactions/cost-elements'
 
 export const getDesignations = () =>
   request(() =>
@@ -295,6 +306,37 @@ export const updateAttendanceRecord = (
       `${attendancePath}${encodeURIComponent(id)}`,
       payload
     ).then((response) => response.data)
+  )
+
+// Cost Element API functions
+export const getCostElements = () =>
+  request(() =>
+    moduleFormsApi.get<CostElementRecord[]>(costElementsPath)
+      .then((response) => response.data)
+  )
+
+export const createCostElement = (payload: CostElementPayload) =>
+  request(() =>
+    moduleFormsApi.post<CostElementRecord>(costElementsPath, payload)
+      .then((response) => response.data)
+  )
+
+export const updateCostElement = (
+  id: number,
+  payload: CostElementPayload
+) =>
+  request(() =>
+    moduleFormsApi.put<CostElementRecord>(
+      `${costElementsPath}/${encodeURIComponent(id)}`,
+      payload
+    ).then((response) => response.data)
+  )
+
+export const deleteCostElement = (id: number) =>
+  request(() =>
+    moduleFormsApi.delete(
+      `${costElementsPath}/${encodeURIComponent(id)}`
+    )
   )
 
 const resourcePath = (module: ModuleId, resource: string) =>

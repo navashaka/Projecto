@@ -3,6 +3,7 @@ import axios from 'axios'
 const configuredApiUrl = import.meta.env.VITE_API_URL
   ?? import.meta.env.VITE_API_BASE_URL
   ?? 'http://localhost:8000'
+
 const baseURL =
   import.meta.env.DEV ||
   (typeof window !== 'undefined' &&
@@ -33,19 +34,29 @@ export type GLLookup = {
   requires_cost_element?: boolean
 }
 
+export type GLCostElement = {
+  id: number
+  name: string
+  is_active?: boolean
+}
+
 const unwrapError = (error: unknown): Error => {
   if (axios.isAxiosError<{ detail?: string | Array<{ msg?: string }> }>(error)) {
     const detail = error.response?.data?.detail
     const message = Array.isArray(detail)
       ? detail.map((issue) => issue.msg).filter(Boolean).join('; ')
       : detail
+
     return new Error(
       typeof message === 'string' && message
         ? message
         : error.message || 'GL transaction request failed.'
     )
   }
-  return error instanceof Error ? error : new Error('GL transaction request failed.')
+
+  return error instanceof Error
+    ? error
+    : new Error('GL transaction request failed.')
 }
 
 const request = async <T,>(operation: () => Promise<T>): Promise<T> => {
@@ -58,6 +69,8 @@ const request = async <T,>(operation: () => Promise<T>): Promise<T> => {
 
 const resourcePath = (resource: GLTransactionResource) =>
   `/api/v1/gl-transactions/${encodeURIComponent(resource)}`
+
+const costElementsPath = '/api/v1/gl-transactions/cost-elements'
 
 export const getGLTransactions = (resource: GLTransactionResource) =>
   request(() =>
@@ -109,4 +122,16 @@ export const getGLLookups = (resource: string) =>
     glApi.get<GLLookup[]>(
       `/api/v1/gl-transactions/lookups/${encodeURIComponent(resource)}`
     ).then((response) => response.data)
+  )
+
+export const getGLCostElements = () =>
+  request(() =>
+    glApi.get<GLCostElement[]>(costElementsPath)
+      .then((response) => response.data)
+  )
+
+export const createGLCostElement = (payload: { name: string }) =>
+  request(() =>
+    glApi.post<GLCostElement>(costElementsPath, payload)
+      .then((response) => response.data)
   )

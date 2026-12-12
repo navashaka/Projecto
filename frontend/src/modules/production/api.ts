@@ -33,17 +33,17 @@ export type ProductionRecord = {
 export type ProductionEntryConsumption = {
   id: number
   input_item_name: string
-  qty_consumed: number
+  qty_consumed: number | string
 }
 
 export type ProductionEntryRecord = {
   id: number
   production_id: number
   production_date: string
-  shift_a: number
-  shift_b: number
-  shift_c: number
-  total_qty: number
+  shift_a: number | string
+  shift_b: number | string
+  shift_c: number | string
+  total_qty: number | string
   consumption: ProductionEntryConsumption[]
 }
 
@@ -91,6 +91,13 @@ export const getProductions = () =>
   request(() =>
     productionApi.get<ProductionRecord[]>('/api/v1/production/')
       .then((response) => response.data)
+  )
+
+export const getProduction = (productionId: number) =>
+  request(() =>
+    productionApi.get<ProductionRecord>(
+      `/api/v1/production/${encodeURIComponent(productionId)}`
+    ).then((response) => response.data)
   )
 
 export const createProduction = (payload: ProductionPayload) =>

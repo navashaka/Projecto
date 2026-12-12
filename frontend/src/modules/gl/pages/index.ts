@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   TaxTypePage,
+  CostElementPage,
   GroupPage,
   GLAccountPage,
   TaxApplicabilityPage,
@@ -25,6 +26,7 @@ import {
 
 export const glPages: Record<string, ComponentType> = {
   'tax-type': TaxTypePage,
+  'cost-element': CostElementPage,
   group: GroupPage,
   'gl-account': GLAccountPage,
   'tax-applicability': TaxApplicabilityPage,

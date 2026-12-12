@@ -11,6 +11,8 @@ import {
 } from '../bank/api'
 import {
   getGLTransactions,
+  getGLCostElements,
+  createGLCostElement,
   type GLTransactionResource
 } from '../gl/glTransactionsApi'
 import {
@@ -135,6 +137,10 @@ const viewRecords = async (
       const line = lines.find((item) => Number(item[parentKey]) === record.id)
       return line ? { ...record, ...line } : record
     })
+  }
+
+  if (module === 'gl' && form.id === 'cost-element') {
+    return getGLCostElements()
   }
 
   if (module === 'gl' && glTransactionResources[form.id]) {
@@ -347,6 +353,13 @@ const validateImportRow = async (
   form: TemplateForm,
   row: ImportRow
 ) => {
+  if (module === 'gl' && form.id === 'cost-element') {
+    if (!row.name?.trim()) {
+      throw new Error('Cost Element name is required.')
+    }
+    return
+  }
+
   if (module === 'gl' && form.id === 'cheque-range') {
     if (row.chequeImage?.trim()) {
       throw new Error(
@@ -1021,7 +1034,12 @@ const TempUploadDownload = ({ module }: Props) => {
 
         try {
           await validateImportRow(module, selectedForm, dataRows[index])
-          preparedRows.push(await prepareRow(module, selectedForm, dataRows[index]))
+
+          if (!(module === 'gl' && selectedForm.id === 'cost-element')) {
+            preparedRows.push(
+              await prepareRow(module, selectedForm, dataRows[index])
+            )
+          }
         } catch (rowError) {
           failures.push(
             `Row ${index + 2}: ${
@@ -1037,6 +1055,43 @@ const TempUploadDownload = ({ module }: Props) => {
         setError(
           `Excel validation failed. No records were saved.\n${failures.join('\n')}`
         )
+        return
+      }
+
+      // Cost Element uses its own API instead of the bulk-upload endpoint.
+      if (module === 'gl' && selectedForm.id === 'cost-element') {
+        let savedCount = 0
+        const saveErrors: string[] = []
+
+        for (let index = 0; index < dataRows.length; index += 1) {
+          setProgress(`Saving Cost Element ${index + 1} of ${dataRows.length}…`)
+
+          try {
+            await createGLCostElement({
+              name: dataRows[index].name.trim()
+            })
+            savedCount += 1
+          } catch (saveError) {
+            saveErrors.push(
+              `Row ${index + 2}: ${
+                saveError instanceof Error
+                  ? saveError.message
+                  : 'Unable to save Cost Element.'
+              }`
+            )
+          }
+        }
+
+        setProgress('')
+        setResult(
+          `Successfully imported ${savedCount} Cost Element record(s).`
+        )
+
+        if (saveErrors.length > 0) {
+          setError(saveErrors.join('\n'))
+        }
+
+        setFile(null)
         return
       }
 

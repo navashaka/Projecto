@@ -309,12 +309,12 @@ def create_hr_form_record(
     return record
 
 
-@router.get("/employees/by-code/{employee_code}")
+@router.get("/on-employment/by-code/{employee_code}")
 def get_hr_employee_by_code(employee_code: str, db: Session = Depends(get_db)) -> dict[str, str]:
     employee = (
         db.query(HRFormRecord)
         .filter(
-            HRFormRecord.form_type == "employees",
+            HRFormRecord.form_type == "on-employment",
             HRFormRecord.payload["employeeId"].as_string() == employee_code,
         )
         .first()
