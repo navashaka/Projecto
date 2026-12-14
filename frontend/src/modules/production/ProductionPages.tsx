@@ -20,7 +20,6 @@ const fields: ModulePageField[] = [
   {
     name: 'outputProductName',
     label: 'Name of Output Product',
-    section: 'Product Details',
     required: true,
   },
   { name: 'uom', label: 'UOM' },
@@ -29,7 +28,6 @@ const fields: ModulePageField[] = [
   {
     name: 'productionProduct',
     label: 'Select Name of Output Product',
-    section: 'Production Entry',
   },
   { name: 'productionDate', label: 'Date', type: 'date' },
   { name: 'shiftA', label: 'Shift A Qty', type: 'number' },

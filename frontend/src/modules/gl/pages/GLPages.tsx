@@ -18,7 +18,7 @@ const hsnFields: ModulePageField[] = [
   { name: 'hsnDescription', label: 'HSN Description', required: true },
   { name: 'cgstRate', label: 'CGST Rate (%)', type: 'number', required: true },
   { name: 'sgstRate', label: 'SGST / UTGST Rate (%)', type: 'number', required: true },
-  { name: 'igstRate', label: 'IGST Rate (%)', type: 'number', required: true },
+  { name: 'igstRate', label: 'IGST Rate (%)', type: 'number', required: true , readOnly: true},
   { name: 'compensationCess', label: 'Compensation Cess', type: 'number' },
   { name: 'effectiveDate', label: 'Effective Date', type: 'date', required: true },
 ]
@@ -30,7 +30,7 @@ const sacFields: ModulePageField[] = [
   { name: 'sacDescription', label: 'SAC Description', required: true },
   { name: 'cgstRate', label: 'CGST Rate (%)', type: 'number', required: true },
   { name: 'sgstRate', label: 'SGST / UTGST Rate (%)', type: 'number', required: true },
-  { name: 'igstRate', label: 'IGST Rate (%)', type: 'number', required: true },
+  { name: 'igstRate', label: 'IGST Rate (%)', type: 'number', required: true , readOnly: true},
   { name: 'compensationCess', label: 'Compensation Cess', type: 'number' },
   { name: 'effectiveDate', label: 'Effective Date', type: 'date', required: true },
 ]
@@ -65,21 +65,20 @@ export const TaxTypePage = () => (
 export const GroupPage = () => (
   <ModuleDataPage module="gl" title="Group" fields={[
     { name: 'groupName', label: 'Name of Group', required: true },
-    { name: 'parentGroup', label: 'Select Group', type: 'select', lookup: 'groups' },
-    { name: 'groupCode', label: 'Create Group Code', required: true },
+    { name: 'parentGroup', label: 'Select Group', type: 'select', lookup: 'groups', required: false },
   ]} />
 )
 
 export const GLAccountPage = ({ onSelectPage }: GLPageNavigationProps = {}) => (
   <ModuleDataPage module="gl" title="GL Account" fields={[
     { name: 'glAccountName', label: 'Name of GL Account', required: true },
-    { name: 'costApplicable', label:'Costing Applicable', type: 'select', options: ['Yes', 'No']},
+    { name: 'costApplicable', label:'Costing Applicable', type: 'select', options: ['Yes', 'No','Not Applicable']},
     { name: 'group', label: 'Select Group', type: 'select', lookup: 'groups', required: true },
     {
       name: 'taxApplicable',
       label: 'Tax Applicable?',
       type: 'select',
-      options: ['Yes', 'No'],
+      options: ['Yes', 'No','Not Applicable'],
       required: true,
     },
     {
@@ -101,7 +100,7 @@ export const GLAccountPage = ({ onSelectPage }: GLPageNavigationProps = {}) => (
       name: 'costingApplicable',
       label: 'Costing applicable?',
       type: 'select',
-      options: ['Yes', 'No'],
+      options: ['Yes', 'No','Not Applicable'],
       required: true,
       visibleWhen: groupVisibility(taxableGroups),
     },

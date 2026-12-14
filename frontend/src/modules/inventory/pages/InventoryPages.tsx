@@ -91,11 +91,8 @@ export const StockItemPage = () => (
       required: true,
       visibleWhen: [{ field: 'hsnSacType', values: ['HSN', 'SAC'] }]
     },
-    { name: 'createHsnSac', label: 'Create HSN/SAC' },
     { name: 'description', label: 'Description', type: 'select', lookup: 'stock-item-descriptions', required: false },
-    { name: 'createDescription', label: 'Create Description', type: 'textarea' },
     { name: 'gstRate', label: 'Rate of GST', type: 'select', lookup: 'gst-rates', required: false },
-    { name: 'createGstRate', label: 'Create Rate of GST', type: 'number' },
     {
       name: 'bom',
       label: 'Create BoM',
