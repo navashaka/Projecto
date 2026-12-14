@@ -39,9 +39,21 @@ It stores fields for:
 - personal details: candidate name, father name, DOB, blood group, marital status, address, phone, email
 - identity details: PAN, Aadhaar, passport, nationality, religion, mother tongue
 - education: highest qualification, pass year, documents
-- employment: current employer, position, department, working period, responsibilities, CTC, employer documents
-- previous employment: previous company, designation, department, period, salary, documents
+- address: individual street, city, state, country, and ZIP fields
+- education: repeatable qualification details
+- employment: employment type, current employer, position, department, start date, responsibilities, CTC, take-home pay, employer documents
+- previous employment: repeatable company, designation, department, dates, salary, take-home pay, responsibilities, and documents
 - audit fields: created_at, updated_at, is_active
+
+For an existing PostgreSQL database, run `alembic upgrade head` before starting
+the application. The additive Alembic revision
+`20261207_form_schema_columns` applies the Candidate Enquiry and vendor fields,
+Inventory address fields, and AR/GL/Inventory form-payload columns previously
+provided by the SQL scripts in `scripts/migrations`. It adds columns and
+constraints only; it does not drop tables or rewrite existing records.
+The subsequent revisions synchronize lagging serial ID sequences and align
+three generated inventory-number nullability constraints with their ORM
+models. They do not modify records.
 
 ## API endpoints
 
@@ -68,6 +80,79 @@ GET /api/v1/user-enquiries/
 ```http
 GET /api/v1/user-enquiries/{enquiry_id}
 ```
+
+### Update enquiry
+
+```http
+PUT /api/v1/user-enquiries/{enquiry_id}
+```
+
+### Upload a Candidate Enquiry document
+
+```http
+POST /api/v1/user-enquiries/uploads
+```
+
+The other HR forms use the HR form records API. Supported form types are
+`bank-enquiry`, `attendance`, `employees`, `company-holidays`, `salary`,
+`designations`, `payroll`, `leave`, `on-employment`, and `travelling-advance`.
+Each uses `GET /api/v1/hr/forms/{form_type}`, `POST /api/v1/hr/forms/{form_type}`,
+`GET /api/v1/hr/forms/{form_type}/{record_id}`, and
+`PUT /api/v1/hr/forms/{form_type}/{record_id}`. These records are stored in the
+new `hr_form_records` table with their form fields retained in JSON.
+
+## Purchase form APIs
+
+The Purchase forms use the existing `purchase_vendor_creation`,
+`purchase_advance_requisition`, `purchase_quotation_comparison`, and
+`purchase_order` tables. Before deploying code that reads the Vendor bank and
+MSME fields, apply the additive migration
+`scripts/migrations/20261109_purchase_vendor_fields.sql` to the existing
+PostgreSQL database. Application startup uses `create_all`, which does not add
+columns to an existing table.
+
+## Inventory, AR, and GL form APIs
+
+The Inventory, Accounts Receivable (AR), and General Ledger (GL) forms use the
+existing PostgreSQL tables. Their JSONB payload columns, AR line item names,
+and invoice consignee foreign keys are applied by the additive Alembic revision
+described above. The original SQL migration remains in `scripts/migrations`
+for installations that still use the manual SQL workflow.
+
+All forms support the following routes:
+
+```text
+GET    /api/v1/module-forms/{module}/{resource}
+GET    /api/v1/module-forms/{module}/{resource}/{record_id}
+POST   /api/v1/module-forms/{module}/{resource}
+PUT    /api/v1/module-forms/{module}/{resource}/{record_id}
+DELETE /api/v1/module-forms/{module}/{resource}/{record_id}
+GET    /api/v1/module-forms/{module}/lookups/{resource}
+```
+
+Create and update requests use `{"payload": {...}}`. Inventory resources are
+`units`, `stock-groups`, `stock-items`, `indents`, `gate-entries`,
+`material-receipt-notes`, `delivery-challans-inward`,
+`delivery-challans-outward`, `goods-issues`, and `goods-issue-sales`.
+AR resources are `customers`, `quotations`, `proforma-invoices`, `invoices`,
+and `tax-invoices`. GL resources are `tax-types`, `groups`, `accounts`,
+`hsn-masters`, `sac-masters`, `bank-accounts`, `cheque-ranges`, `od-limits`,
+`fixed-assets`, `secured-loans`, `unsecured-loans`, `sundry-creditors`, and
+`sundry-debtors`, and `tax-applicability`.
+
+Document item rows and customer bank accounts are written together with their
+parent record in a database transaction. Dropdown lookups return database IDs
+and labels; foreign keys are checked by the API and PostgreSQL. Deleting a
+record referenced by a restrictive foreign key returns HTTP 409. The
+`fixed-assets` and `tax-applicability` resources update the selected GL
+account rather than creating or deleting a second account record, so DELETE
+is intentionally unavailable for those resources. Cheque images can be uploaded to
+`POST /api/v1/module-forms/gl/uploads` and are stored under the ignored
+backend uploads folder with generated filenames.
+
+Candidate Enquiry document uploads accept PDF, DOC, DOCX, JPG, JPEG, and PNG
+files up to 10 MB. The upload API returns a path that is stored with the
+enquiry and can be retrieved through the corresponding uploads GET path.
 
 ## Example request body
 
@@ -121,7 +206,8 @@ Important: the password must match the actual local PostgreSQL user password. If
 ## Run locally
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -e ".[test]"
+python -m alembic upgrade head
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
