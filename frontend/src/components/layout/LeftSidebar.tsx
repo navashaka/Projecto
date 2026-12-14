@@ -13,6 +13,7 @@ const menuItems = [
       { id: 'employees', label: 'Employees' },
       { id: 'company-holidays', label: 'Company Holidays' },
       { id: 'salary', label: 'Salary' },
+      { id: 'salary-structure', label: 'Salary Structure' },
       { id: 'designations', label: 'Designations' },
       { id: 'payroll', label: 'Payroll' },
       { id: 'leave', label: 'Leave' },

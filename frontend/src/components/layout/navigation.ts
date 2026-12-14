@@ -2,7 +2,7 @@ import type { UserRole } from '../../store'
 
 export const navigationByRole: Record<UserRole, { sidebar: string[] }> = {
   admin: {
-    sidebar: ['Dashboard', 'Employees', 'Attendance', 'Payroll', 'Recruitment', 'Reports']
+    sidebar: ['Dashboard', 'Employees', 'Salary Structure', 'Attendance', 'Payroll', 'Recruitment', 'Reports']
   },
   customer: {
     sidebar: ['Dashboard', 'Invoices', 'Payments', 'Reports']

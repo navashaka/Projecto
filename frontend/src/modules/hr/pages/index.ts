@@ -12,6 +12,7 @@ import {
   SalaryPage,
   TravellingAdvancePage,
 } from './HRPages'
+import SalaryStructurePage from '../components/salary-structure/SalaryStructurePage'
 
 
 
@@ -27,4 +28,5 @@ export const hrPages: Record<string, ComponentType> = {
   leave: LeavePage,
   'on-employment': OnEmploymentPage,
   'travelling-advance': TravellingAdvancePage,
+  'salary-structure': SalaryStructurePage,
 }
