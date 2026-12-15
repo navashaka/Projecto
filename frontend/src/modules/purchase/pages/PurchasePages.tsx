@@ -76,6 +76,8 @@ export const PurchaseOrderPage = () => (
   <ModuleDataPage module="purchase" title="Purchase Order" fields={[
     { name: 'orderNumber', label: 'Order number' },
     { name: 'orderDate', label: 'Order date', type: 'date' },
+    { name: 'select gst purchased by', label: 'Select GST purchased by', type: 'select', lookup: 'name&address' },
+    { name: 'select gst delivery at', label: 'Select GST delivery at', type: 'select', lookup: 'address' },
     { name: 'indentNumber', label: 'Indent number' },
     { name: 'indentDate', label: 'Indent date', type: 'date' },
     { name: 'quotationNumber', label: 'Quotation number' },
