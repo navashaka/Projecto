@@ -8,7 +8,11 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.api.v1.router import router as api_v1_router
 from app.core.database import Base, engine
+
 from app.hr.recruitment.models import UserEnquiry  # noqa: F401
+from app.models.pay_structure import PayStructure  # noqa: F401
+from app.hr.pay_structure.router import router as pay_structure_router
+
 from app.modules.profile.models import Profile  # noqa: F401
 from app.modules.profile.router import router as profile_router
 from app.modules.production.router import router as production_router
@@ -167,3 +171,4 @@ def receive_user_enquiry(
 app.include_router(api_v1_router, prefix="/api/v1")
 app.include_router(profile_router, prefix="/api/v1")
 app.include_router(production_router, prefix="/api/v1")
+app.include_router(pay_structure_router, prefix="/api/v1")

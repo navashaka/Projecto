@@ -1,20 +1,32 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useState, type FormEvent } from 'react'
 import {
   getModuleFormLookups,
   type ModuleFormLookup
 } from '../../../../moduleFormsApi'
 
+const API = 'http://localhost:8000/api/v1'
+
 type PayComponent = {
   id: number
   name: string
-  type: 'Earning' | 'Deduction' | 'Employer Contribution'
+  type: 'Earning' | 'Deduction' | 'Employer Contribution' | 'Gross'
   calculation: 'Fixed Amount' | 'Percentage of CTC' | 'Percentage of Basic'
   value: string
   costElement: string
   glAccount: string
 }
 
+type ApiComponent = Omit<PayComponent, 'id'>
+
+type PayStructureApiResponse = {
+  id: number
+  name: string
+  effective_from: string
+  components: ApiComponent[]
+}
+
 type SavedPayStructure = {
+  id: number
   name: string
   effectiveFrom: string
   components: PayComponent[]
@@ -36,12 +48,57 @@ const PayStructureForm = () => {
   const [name, setName] = useState('')
   const [effectiveFrom, setEffectiveFrom] = useState('')
   const [components, setComponents] = useState<PayComponent[]>(initialComponents)
+
   const [glAccounts, setGlAccounts] = useState<ModuleFormLookup[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
   const [accountError, setAccountError] = useState('')
+
+  const [savedStructures, setSavedStructures] = useState<SavedPayStructure[]>([])
+  const [loadingStructures, setLoadingStructures] = useState(false)
+  const [listError, setListError] = useState('')
+
   const [message, setMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+  const [saving, setSaving] = useState(false)
   const [savedReport, setSavedReport] = useState<SavedPayStructure | null>(null)
 
+  const formatApiStructure = (
+    item: PayStructureApiResponse
+  ): SavedPayStructure => ({
+    id: item.id,
+    name: item.name,
+    effectiveFrom: item.effective_from,
+    components: (item.components ?? []).map((component, index) => ({
+      ...component,
+      id: item.id * 1000 + index
+    }))
+  })
+
+  // GET: Load saved Pay Structures
+  const loadPayStructures = async () => {
+    try {
+      setLoadingStructures(true)
+      setListError('')
+
+      const response = await fetch(`${API}/pay-structures/`)
+
+      if (!response.ok) {
+        throw new Error(`Failed to load Pay Structures: ${response.status}`)
+      }
+
+      const data: PayStructureApiResponse[] = await response.json()
+      setSavedStructures(data.map(formatApiStructure))
+    } catch (error) {
+      console.error('Failed to load Pay Structures:', error)
+      setListError(
+        error instanceof Error ? error.message : 'Unable to load Pay Structures.'
+      )
+    } finally {
+      setLoadingStructures(false)
+    }
+  }
+
+  // Load GL Accounts and saved structures
   useEffect(() => {
     const loadGLAccounts = async () => {
       try {
@@ -59,6 +116,7 @@ const PayStructureForm = () => {
     }
 
     void loadGLAccounts()
+    void loadPayStructures()
   }, [])
 
   const updateComponent = (
@@ -96,17 +154,64 @@ const PayStructureForm = () => {
     )
   }
 
-  const save = (event: FormEvent<HTMLFormElement>) => {
+  // POST: Save Pay Structure
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
-    const report: SavedPayStructure = {
-      name: name.trim(),
-      effectiveFrom,
-      components: components.map(component => ({ ...component }))
-    }
+    setSaving(true)
+    setMessage('')
+    setErrorMessage('')
 
-    setSavedReport(report)
-    setMessage(`Pay structure "${name}" report generated successfully.`)
+    try {
+      const payload = {
+        name: name.trim(),
+        effective_from: effectiveFrom,
+        components: components.map(({ id, ...component }) => component)
+      }
+
+      const response = await fetch(`${API}/pay-structures/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      })
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null)
+        const detail = errorData?.detail
+
+        throw new Error(
+          typeof detail === 'string'
+            ? detail
+            : detail
+              ? JSON.stringify(detail)
+              : `Request failed with status ${response.status}`
+        )
+      }
+
+      const result: PayStructureApiResponse = await response.json()
+      const report = formatApiStructure(result)
+
+      setSavedReport(report)
+      setMessage(`Pay Structure "${result.name}" saved successfully.`)
+
+      // Refresh GET list after successful POST
+      await loadPayStructures()
+
+      setName('')
+      setEffectiveFrom('')
+      setComponents(initialComponents.map(component => ({ ...component })))
+    } catch (error) {
+      console.error('Failed to save Pay Structure:', error)
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Unable to save Pay Structure.'
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   const formatDate = (date: string) => {
@@ -126,18 +231,10 @@ const PayStructureForm = () => {
   }
 
   const groups = [
-    {
-      title: 'Allowances',
-      type: 'Earning'
-    },
-    {
-      title: 'Deductions',
-      type: 'Deduction'
-    },
-    {
-      title: 'Employer Share',
-      type: 'Employer Contribution'
-    }
+    { title: 'Allowances', type: 'Earning' },
+    { title: 'Deductions', type: 'Deduction' },
+    { title: 'Employer Share', type: 'Employer Contribution' },
+    { title: 'Gross', type: 'Gross' }
   ] as const
 
   return (
@@ -205,11 +302,7 @@ const PayStructureForm = () => {
                   className="form-control"
                   value={component.name}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'name',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'name', event.currentTarget.value)
                   }
                   required
                 />
@@ -221,18 +314,13 @@ const PayStructureForm = () => {
                   className="form-select"
                   value={component.type}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'type',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'type', event.currentTarget.value)
                   }
                 >
                   <option value="Earning">Earning</option>
                   <option value="Deduction">Deduction</option>
-                  <option value="Employer Contribution">
-                    Employer Contribution
-                  </option>
+                  <option value="Employer Contribution">Employer Contribution</option>
+                  <option value="Gross">Gross</option>
                 </select>
               </div>
 
@@ -242,20 +330,12 @@ const PayStructureForm = () => {
                   className="form-select"
                   value={component.calculation}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'calculation',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'calculation', event.currentTarget.value)
                   }
                 >
                   <option value="Fixed Amount">Fixed Amount</option>
-                  <option value="Percentage of CTC">
-                    Percentage of CTC
-                  </option>
-                  <option value="Percentage of Basic">
-                    Percentage of Basic
-                  </option>
+                  <option value="Percentage of CTC">Percentage of CTC</option>
+                  <option value="Percentage of Basic">Percentage of Basic</option>
                 </select>
               </div>
 
@@ -264,14 +344,11 @@ const PayStructureForm = () => {
                 <input
                   className="form-control"
                   type="number"
+                  min="0"
                   step="any"
                   value={component.value}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'value',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'value', event.currentTarget.value)
                   }
                   required
                 />
@@ -283,11 +360,7 @@ const PayStructureForm = () => {
                   className="form-control"
                   value={component.costElement}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'costElement',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'costElement', event.currentTarget.value)
                   }
                   placeholder="Select or enter Cost Element"
                 />
@@ -299,15 +372,10 @@ const PayStructureForm = () => {
                   className="form-select"
                   value={component.glAccount}
                   onChange={event =>
-                    updateComponent(
-                      component.id,
-                      'glAccount',
-                      event.currentTarget.value
-                    )
+                    updateComponent(component.id, 'glAccount', event.currentTarget.value)
                   }
                 >
                   <option value="">Select GL Account</option>
-
                   {glAccounts.map(account => (
                     <option key={account.id} value={String(account.id)}>
                       {account.label}
@@ -316,9 +384,7 @@ const PayStructureForm = () => {
                 </select>
 
                 {loadingAccounts && (
-                  <small className="text-muted">
-                    Loading GL Accounts...
-                  </small>
+                  <small className="text-muted">Loading GL Accounts...</small>
                 )}
 
                 {accountError && (
@@ -331,28 +397,87 @@ const PayStructureForm = () => {
       </div>
 
       <div className="col-12">
-        <button className="btn btn-primary" type="submit">
-          Save Pay Structure
+        <button
+          className="btn btn-primary"
+          type="submit"
+          disabled={saving}
+        >
+          {saving ? 'Saving...' : 'Save Pay Structure'}
         </button>
       </div>
 
       {message && (
-        <p className="text-success col-12 mb-0" role="status">
-          {message}
-        </p>
+        <p className="text-success col-12 mb-0" role="status">{message}</p>
       )}
 
+      {errorMessage && (
+        <p className="text-danger col-12 mb-0" role="alert">{errorMessage}</p>
+      )}
+
+      {/* Saved Pay Structures - GET API */}
+      <div className="col-12 mt-4">
+        <div className="d-flex justify-content-between align-items-center mb-2">
+          <h2 className="h5 mb-0">Saved Pay Structures</h2>
+          <button
+            type="button"
+            className="btn btn-outline-secondary btn-sm"
+            onClick={() => void loadPayStructures()}
+            disabled={loadingStructures}
+          >
+            {loadingStructures ? 'Loading...' : 'Refresh'}
+          </button>
+        </div>
+
+        {listError && (
+          <p className="text-danger" role="alert">{listError}</p>
+        )}
+
+        <div className="table-responsive">
+          <table className="table table-bordered table-sm align-middle">
+            <thead className="table-primary">
+              <tr>
+                <th>ID</th>
+                <th>Pay Structure Name</th>
+                <th>Effective From</th>
+                <th>Components</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadingStructures ? (
+                <tr>
+                  <td colSpan={4} className="text-center">Loading...</td>
+                </tr>
+              ) : savedStructures.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="text-center">
+                    No Pay Structures found.
+                  </td>
+                </tr>
+              ) : (
+                savedStructures.map(structure => (
+                  <tr key={structure.id}>
+                    <td>{structure.id}</td>
+                    <td>{structure.name}</td>
+                    <td>{formatDate(structure.effectiveFrom)}</td>
+                    <td>{structure.components.length}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Saved Report */}
       {savedReport && (
         <div className="col-12 mt-3">
-          <div className="border rounded-3 overflow-hidden">
+          <div className="border rounded-3 overflow-hidden" id="pay-structure-report">
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 bg-primary-subtle">
               <h2 className="h5 mb-0">Pay Structure Report</h2>
-
               <div className="small">
                 <strong>Pay Structure:</strong> {savedReport.name}
                 <span className="mx-2">|</span>
-                <strong>Effective From:</strong>{' '}
-                {formatDate(savedReport.effectiveFrom)}
+                <strong>Effective From:</strong> {formatDate(savedReport.effectiveFrom)}
               </div>
             </div>
 
@@ -368,7 +493,6 @@ const PayStructureForm = () => {
                     <th>GL Account</th>
                   </tr>
                 </thead>
-
                 <tbody>
                   {groups.map(group => {
                     const groupComponents = savedReport.components.filter(
@@ -378,13 +502,10 @@ const PayStructureForm = () => {
                     if (groupComponents.length === 0) return null
 
                     return (
-                      <>
-                        <tr key={`${group.title}-heading`}>
-                          <th colSpan={6} className="table-primary">
-                            {group.title}
-                          </th>
+                      <Fragment key={group.title}>
+                        <tr>
+                          <th colSpan={6} className="table-primary">{group.title}</th>
                         </tr>
-
                         {groupComponents.map(component => (
                           <tr key={component.id}>
                             <td>{component.name}</td>
@@ -404,7 +525,7 @@ const PayStructureForm = () => {
                             <td>{getAccountLabel(component.glAccount)}</td>
                           </tr>
                         ))}
-                      </>
+                      </Fragment>
                     )
                   })}
                 </tbody>
