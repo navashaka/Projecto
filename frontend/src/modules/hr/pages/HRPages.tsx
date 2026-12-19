@@ -1,5 +1,6 @@
 import UserEnquiryForm from './CustomerRegistrationForm'
 import ModuleDataPage from '../../shared/ModuleDataPage'
+import PayStructureForm from '../components/salary-structure/hr/PayStructureForm'
 
 export const CandidateEnquiryPage = () => <UserEnquiryForm />
 
@@ -67,118 +68,7 @@ export const CompanyHolidaysPage = () => (
   />
 );
 
-export const SalaryPage = () => (
-  <ModuleDataPage
-    module="hr"
-    title="Salary Structure"
-    fields={[
-      { name: "employeeCode", label: "Employee code" },
-      { name: "employeeName", label: "Employee name" },
-      { name: "month", label: "Salary month", type: "month" },
-      { name: "salaryOfferedCtc", label: "Salary offered CTC", type: "number" },
-      {
-        name: "yearlyIncrement",
-        label: "Yearly increment",
-        type: "number",
-        required: false,
-      },
-      { name: "basic", label: "Basic salary", type: "number" },
-      {
-        name: "allowance1",
-        label: "Allowance 1",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance2",
-        label: "Allowance 2",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance3",
-        label: "Allowance 3",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance4",
-        label: "Allowance 4",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance5",
-        label: "Allowance 5",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance6",
-        label: "Allowance 6",
-        type: "number",
-        required: false,
-      },
-      { name: "arrears", label: "Arrears", type: "number", required: false },
-      { name: "gross", label: "Gross salary", type: "number" },
-      { name: "epf", label: "EPF deduction", type: "number", required: false },
-      {
-        name: "esiInsurance",
-        label: "ESI / insurance deduction",
-        type: "number",
-        required: false,
-      },
-      { name: "tds", label: "TDS", type: "number", required: false },
-      {
-        name: "canteenDeductions",
-        label: "Canteen deductions",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "advance",
-        label: "Advance deduction",
-        type: "number",
-        required: false,
-      },
-      { name: "loanEmi", label: "Loan EMI", type: "number", required: false },
-      { name: "totalDeductions", label: "Total deductions", type: "number" },
-      { name: "netSalary", label: "Net salary", type: "number" },
-      {
-        name: "employerEpf",
-        label: "Employer EPF share",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "employerEsi",
-        label: "Employer ESI share",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "employerInsurance",
-        label: "Employer insurance share",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "transportAllowance",
-        label: "Transport allowance",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "canteenAllowance",
-        label: "Canteen allowance",
-        type: "number",
-        required: false,
-      },
-      { name: "bonus", label: "Bonus", type: "number", required: false },
-      { name: "totalCtc", label: "Total CTC", type: "number" },
-    ]}
-  />
-);
+export const SalaryPage = () => <PayStructureForm />;
 
 export const DesignationsPage = () => (
   <ModuleDataPage
@@ -331,6 +221,7 @@ export const OnEmploymentPage = () => (
       { name: "departmentHead", label: "Department head" },
       { name: "epfUan", label: "EPF-UAN", required: false },
       { name: "esi", label: "ESI number", required: false },
+      { name: "employeeSignature", label: "Employee signature", type: "file", required: false },
       {
         name: "accountName",
         label: "Name as per bank account",

@@ -73,7 +73,6 @@ type HealthInsuranceMember = {
   id: string
   documentName: string
 }
-
 const isFieldVisible = (
   field: ModulePageField,
   values: Record<string, string>,
@@ -237,6 +236,7 @@ const ModuleDataPage = ({
   embedded = false,
   onFieldChange,
 }: ModuleDataPageProps) => {
+  const [sameAsBillTo, setSameAsBillTo] = useState(false)
   const [records, setRecords] = useState<PageRecord[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [isLoadingRecords, setIsLoadingRecords] = useState(false)
@@ -626,7 +626,8 @@ const ModuleDataPage = ({
             getModuleFormRecords(module, moduleFormResource),
             Promise.all(
               [...new Set(fieldsRef.current.flatMap((field) => field.lookup ? [field.lookup] : []))]
-                .map(async (lookup) => [lookup, await getModuleFormLookups(module, lookup)] as const)
+  .filter((lookup) => !['states', 'pincodes'].includes(lookup))
+  .map(async (lookup) => [lookup, await getModuleFormLookups(module, lookup)] as const)
             )
           ])
           if (!cancelled) {
@@ -816,7 +817,7 @@ const ModuleDataPage = ({
               Select {field.label.toLowerCase()}
             </option>
             {field.lookup
-              ? lookupOptions[field.lookup]?.map((option) => (
+              ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.label}
                   </option>
@@ -1389,8 +1390,14 @@ const ModuleDataPage = ({
               values = Object.fromEntries(
                 await Promise.all(
                   Array.from(formData.entries()).map(async ([key, value]) => [
-                    key,
-                    await formValueToString(value)
+                   key,
+                    key === 'employeeSignature' &&
+                    module === 'hr' &&
+                    title === 'On Employment' &&
+                    value instanceof File &&
+                    value.size > 0
+                      ? (await uploadModuleFormFile('hr', value)).path
+                      : await formValueToString(value)
                   ])
                 )
               ) as Record<string, string>
@@ -2020,9 +2027,61 @@ const ModuleDataPage = ({
                 <Fragment key={`${field.name}-${index}`}>
                   {field.section && (
                     <div className="col-12 mt-2">
-                      <h2 className="h5 border-bottom pb-2 mb-0">
+                      <h2 className="h5 border-bottom pb-2 mb-2">
                         {field.section}
                       </h2>
+
+                      {module === 'ar' && field.name === 'shipToAddress' && (
+                        <div className="form-check mb-3">
+                          <input
+                            className="form-check-input"
+                            type="checkbox"
+                            id="sameAsBillTo"
+                            checked={sameAsBillTo}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setSameAsBillTo(checked)
+
+                              if (checked) {
+                                const fieldPairs = [
+                                  ['billToAddress', 'shipToAddress'],
+                                  ['billToStreetNumber', 'shipToStreetNumber'],
+                                  ['billToStreetName', 'shipToStreetName'],
+                                  ['billToCity', 'shipToCity'],
+                                  ['billToState', 'shipToState'],
+                                  ['billToCountry', 'shipToCountry'],
+                                  ['billToPin', 'shipToPin'],
+                                  ['region', 'shipToRegion'],
+                                  ['billToPan', 'shipToPan'],
+                                  ['billToGstin', 'shipToGstin'],
+                                ]
+
+                                fieldPairs.forEach(([source, target]) => {
+                                  const sourceField =
+                                    formRef.current?.querySelector<
+                                      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+                                    >(`[name="${source}"]`)
+
+                                  const targetField =
+                                    formRef.current?.querySelector<
+                                      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+                                    >(`[name="${target}"]`)
+
+                                  if (sourceField && targetField) {
+                                    targetField.value = sourceField.value
+                                    targetField.dispatchEvent(
+                                      new Event('change', { bubbles: true })
+                                    )
+                                  }
+                                })
+                              }
+                            }}
+                          />
+                          <label className="form-check-label" htmlFor="sameAsBillTo">
+                            Same as Bill To
+                          </label>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2042,8 +2101,82 @@ const ModuleDataPage = ({
                         required={field.required ?? !isCandidateEnquiry}
                         disabled={field.readOnly}
                         defaultValue=""
-                        onChange={(event) => {
+                        onChange={async (event) => {
                           const value = event.currentTarget.value
+                          const normalizeName = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+const currentName = normalizeName(field.name)
+
+const countryField = fields.find((item) =>
+  normalizeName(item.name).includes('country')
+)
+
+const stateField = fields.find((item) =>
+  normalizeName(item.name).includes('state')
+)
+
+const pinField = fields.find((item) =>
+  normalizeName(item.name).includes('pincode') ||
+  normalizeName(item.name).includes('postalcode')
+)
+
+if (currentName.includes('country') && stateField?.lookup) {
+  const states = await getModuleFormLookups(
+    module,
+    stateField.lookup,
+    { country_id: value }
+  )
+
+ setLookupOptions((current) => ({
+  ...current,
+  [`field:${stateField.name}`]: states,
+  ...(pinField?.lookup
+    ? { [`field:${pinField.name}`]: [] }
+    : {})
+}))
+
+  if (stateField) {
+    const input = formRef.current?.querySelector<HTMLSelectElement>(
+      `[name="${stateField.name}"]`
+    )
+    if (input) input.value = ''
+  }
+
+  if (pinField) {
+    const input = formRef.current?.querySelector<HTMLSelectElement>(
+      `[name="${pinField.name}"]`
+    )
+    if (input) input.value = ''
+  }
+}
+
+if (currentName.includes('state') && pinField?.lookup) {
+  const countryValue = countryField
+    ? formRef.current?.querySelector<HTMLSelectElement>(
+        `[name="${countryField.name}"]`
+      )?.value
+    : ''
+
+  const pincodes = await getModuleFormLookups(
+    module,
+    pinField.lookup,
+    {
+      country_id: countryValue,
+      state_name: value
+    }
+  )
+
+  setLookupOptions((current) => ({
+    ...current,
+    [`field:${pinField.name}`]: pincodes
+  }))
+
+  const input = formRef.current?.querySelector<HTMLSelectElement>(
+    `[name="${pinField.name}"]`
+  )
+  if (input) input.value = ''
+}
                           if (field.actionOption && value === '__action__') {
                             event.currentTarget.value = ''
                             field.actionOption.onSelect()
@@ -2090,7 +2223,7 @@ const ModuleDataPage = ({
                           <option value="__action__">{field.actionOption.label}</option>
                         )}
                         {field.lookup
-                          ? lookupOptions[field.lookup]
+                          ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])
                               ?.filter((option) =>
                                 field.lookup !== 'hsn-sac-masters' ||
                                 String(option.id).startsWith(
@@ -2243,7 +2376,7 @@ const ModuleDataPage = ({
                     {fields.map((field) => {
                       const value = indentReviewValues[field.name] ?? ''
                       const displayValue = field.lookup
-                        ? lookupOptions[field.lookup]?.find(
+                        ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.find(
                             (option) => String(option.id) === value
                           )?.label ?? value
                         : value
@@ -2273,7 +2406,7 @@ const ModuleDataPage = ({
                                 {itemFields.map((field) => {
                                   const value = String(row[field.name] ?? '')
                                   const label = field.lookup
-                                    ? lookupOptions[field.lookup]?.find(
+                                    ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.find(
                                         (option) => String(option.id) === value
                                       )?.label ?? value
                                     : value

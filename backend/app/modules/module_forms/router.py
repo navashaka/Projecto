@@ -269,6 +269,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "rate": "rate",
                 "amount": "amount",
             }),
+            auto_number=("quotation_no", "QUO-"),
         ),
         "proforma-invoices": FormConfig(
             table="ar_proforma_invoices",
@@ -545,6 +546,9 @@ FORMS: dict[str, dict[str, FormConfig]] = {
 
 LOOKUP_TABLES = {
     "customers": ("ar_customers", "id", "customer_name"),
+    "countries": ("countries", "id", "country"),
+    "states": ("states", "id", "state"),
+    "pincodes": ("pincodes", "id", "pincode"),
     "groups": ("gl_groups", "id", "name"),
     "accounts": ("gl_accounts", "id", "name"),
     "tax-types": ("gl_tax_types", "id", "name"),
@@ -580,9 +584,35 @@ LOOKUP_MODULES = {
         "hsn-sac-masters",
         "stock-item-descriptions",
         "gst-rates",
+        "countries",
+        "states",
+        "pincodes",
     },
-    "ar": {"customers", "quotations", "proforma-invoices"},
-    "gl": {"groups", "accounts", "tax-types", "bank-accounts", "hsn-masters", "sac-masters"},
+    "hr": {
+        "candidate-enquiry",
+        "countries",
+        "states",
+        "pincodes",
+    },
+    "ar": {
+        "customers",
+        "quotations",
+        "proforma-invoices",
+        "countries",
+        "states",
+        "pincodes",
+    },
+    "gl": {
+        "groups",
+        "accounts",
+        "tax-types",
+        "bank-accounts",
+        "hsn-masters",
+        "sac-masters",
+        "countries",
+        "states",
+        "pincodes",
+    },
 }
 
 
@@ -1257,11 +1287,80 @@ def _run_db(operation):
 
 
 @router.get("/{module}/lookups/{resource}")
-def list_form_lookups(module: str, resource: str, db: Session = Depends(get_db)):
+def list_form_lookups(
+    module: str,
+    resource: str,
+    country_id: int | None = None,
+    state_name: str | None = None,
+    db: Session = Depends(get_db),
+):
+
+    if resource == "states":
+        if country_id is None:
+            return []
+
+        table = _table("pincodes", db.get_bind())
+
+        query = (
+            select(table.c.state_name)
+            .where(
+                table.c.country_id == country_id,
+                table.c.state_name.is_not(None),
+            )
+            .distinct()
+            .order_by(table.c.state_name)
+        )
+
+        return _run_db(
+            lambda: [
+                {"id": row[0], "label": row[0]}
+                for row in db.execute(query).all()
+            ]
+        )
+
+    if resource == "pincodes":
+        if not state_name:
+            return []
+
+        table = _table("pincodes", db.get_bind())
+
+        query = (
+            select(
+                table.c.pincode,
+                table.c.district,
+            )
+            .where(
+                table.c.state_name == state_name,
+                table.c.pincode.is_not(None),
+            )
+        )
+
+        if country_id is not None:
+            query = query.where(table.c.country_id == country_id)
+
+        query = query.distinct().order_by(table.c.pincode)
+
+        return _run_db(
+            lambda: [
+                {
+                    "id": str(row.pincode),
+                    "label": str(row.pincode),
+                    "district": row.district,
+                    "city": row.district,
+                }
+                for row in db.execute(query).mappings()
+            ]
+        )
+
     if resource == "departments":
         if module != "inventory":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lookup resource not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Lookup resource not found",
+            )
+
         table = _table("hr_designations", db.get_bind())
+
         return _run_db(lambda: [
             {"id": row.id, "label": row.department}
             for row in db.execute(
@@ -1271,6 +1370,131 @@ def list_form_lookups(module: str, resource: str, db: Session = Depends(get_db))
                 .order_by(table.c.department)
             ).mappings()
         ])
+
+    if resource == "hsn-sac-masters":
+        if module != "inventory":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Lookup resource not found",
+            )
+
+        hsn_table = _table("gl_hsn_master", db.get_bind())
+        sac_table = _table("gl_sac_master", db.get_bind())
+
+        hsn_query = select(
+            hsn_table.c.id,
+            hsn_table.c.hsn_code,
+            hsn_table.c.description,
+            hsn_table.c.sgst_utgst_rate,
+        )
+
+        sac_query = select(
+            sac_table.c.id,
+            sac_table.c.sac_code,
+            sac_table.c.description,
+            sac_table.c.sgst_utgst_rate,
+        )
+
+        if "is_active" in hsn_table.c:
+            hsn_query = hsn_query.where(hsn_table.c.is_active.is_(True))
+
+        if "is_active" in sac_table.c:
+            sac_query = sac_query.where(sac_table.c.is_active.is_(True))
+
+        hsn_rows = db.execute(
+            hsn_query.order_by(hsn_table.c.hsn_code)
+        ).mappings()
+
+        sac_rows = db.execute(
+            sac_query.order_by(sac_table.c.sac_code)
+        ).mappings()
+
+        return [
+            {
+                "id": f"HSN:{row['id']}",
+                "label": f"HSN - {row['hsn_code']}",
+                "description": row["description"],
+                "gstRate": row["sgst_utgst_rate"],
+            }
+            for row in hsn_rows
+        ] + [
+            {
+                "id": f"SAC:{row['id']}",
+                "label": f"SAC - {row['sac_code']}",
+                "description": row["description"],
+                "gstRate": row["sgst_utgst_rate"],
+            }
+            for row in sac_rows
+        ]
+
+    if resource in {"stock-item-descriptions", "gst-rates"}:
+        if module != "inventory":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Lookup resource not found",
+            )
+
+        stock_items = _table("inventory_stock_items", db.get_bind())
+        hsn_master = _table("gl_hsn_master", db.get_bind())
+        sac_master = _table("gl_sac_master", db.get_bind())
+
+        if resource == "stock-item-descriptions":
+            source_columns = (
+                (stock_items, "description"),
+                (hsn_master, "description"),
+                (sac_master, "description"),
+            )
+        else:
+            source_columns = (
+                (stock_items, "gst_rate"),
+                (hsn_master, "sgst_utgst_rate"),
+                (sac_master, "sgst_utgst_rate"),
+            )
+
+        values = {
+            value
+            for table, column_name in source_columns
+            for value in db.execute(
+                select(table.c[column_name])
+                .where(table.c[column_name].is_not(None))
+                .distinct()
+                .limit(1000)
+            ).scalars()
+        }
+
+        return [
+            {"id": str(value), "label": str(value)}
+            for value in sorted(values)
+        ]
+
+    lookup = LOOKUP_TABLES.get(resource)
+
+    if (
+        lookup is None
+        or resource not in LOOKUP_MODULES.get(module, set())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lookup resource not found",
+        )
+
+    table_name, id_column, label_column = lookup
+    table = _table(table_name, db.get_bind())
+
+    query = select(
+        table.c[id_column],
+        table.c[label_column],
+    )
+
+    return _run_db(lambda: [
+        {
+            "id": row[id_column],
+            "label": row[label_column],
+        }
+        for row in db.execute(
+            query.order_by(table.c[label_column]).limit(1000)
+        ).mappings()
+    ])
 
     if resource == "hsn-sac-masters":
         if module != "inventory":
@@ -1349,7 +1573,30 @@ def list_form_lookups(module: str, resource: str, db: Session = Depends(get_db))
             {"id": str(value), "label": str(value)}
             for value in sorted(values)
         ]
+        if resource == "states":
+                if module != "ar":
+                     raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Lookup resource not found"
+            )
 
+        table = _table("pincodes", db.get_bind())
+        query = (
+            select(
+                table.c.state_name.label("id"),
+                table.c.state_name.label("label")
+            )
+            .where(table.c.state_name.is_not(None))
+            .distinct()
+            .order_by(table.c.state_name)
+        )
+        return _run_db(
+            lambda: [
+                {"id": row.id, "label": row.label}
+                for row in db.execute(query).mappings()
+            ]
+        )
+        
     lookup = LOOKUP_TABLES.get(resource)
     if lookup is None or resource not in LOOKUP_MODULES.get(module, set()):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lookup resource not found")

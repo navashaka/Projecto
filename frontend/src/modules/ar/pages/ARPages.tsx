@@ -1,40 +1,59 @@
 import ModuleDataPage from '../../shared/ModuleDataPage'
 
 export const CustomerPage = () => (
-  <ModuleDataPage module="ar" title="Customer" fields={[
-    { name: 'customerName', label: 'Name' },
-    { name: 'email', label: 'Email', type: 'email' },
-    { name: 'phone', label: 'Phone' },
-    { name: 'billToAddress', label: 'Bill to Address', section: 'Bill to Address' },
-    { name: 'billToStreetNumber', label: 'Street Number' },
-    { name: 'billToStreetName', label: 'Street Name' },
-    { name: 'billToCity', label: 'City' },
-    { name: 'billToState', label: 'State' },
-    { name: 'billToCountry', label: 'Country' },
-    { name: 'billToPin', label: 'PIN Code' },
-    { name: 'region', label: 'Region' },
-    { name: 'billToPan', label: 'PAN' },
-    { name: 'billToGstin', label: 'GSTIN' },
-    { name: 'shipToAddress', label: 'Ship to Address', section: 'Ship to Address' },
-    { name: 'shipToStreetNumber', label: 'Street Number' },
-    { name: 'shipToStreetName', label: 'Street Name' },
-    { name: 'shipToCity', label: 'City' },
-    { name: 'shipToState', label: 'State' },
-    { name: 'shipToCountry', label: 'Country' },
-    { name: 'shipToPin', label: 'PIN Code' },
-    { name: 'shipToRegion', label: 'Region' },
-    { name: 'contactPerson', label: 'Contact Person', },
-    { name: 'contactPhone', label: 'Contact Phone', type: 'tel' },
-    { name: 'contactEmail', label: 'Contact Email', type: 'email' },
-    { name: 'shipToPan', label: 'PAN' },
-    { name: 'shipToGstin', label: 'GSTIN' },
-    { name: 'accountNumber', label: 'Account Number', section: 'Bank Account Details'},
-    { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'MSMEDetails', label: 'MSME Details', section: 'MSME Details' },
-    { name: 'msmestatus', label: 'MSME Status', type: 'select', options: ['Registered', 'Unregistered'] },
-    { name: 'msmeNumber', label: 'MSME Number' },
-    { name: 'Activity', label: 'Activity', type: 'select', options: ['Manufacturing', 'Service', 'Trading'] },
-  ]} />
+  <ModuleDataPage
+    module="ar"
+    title="Customer"
+    fields={[
+      { name: 'customerName', label: 'Name' },
+      { name: 'email', label: 'Email', type: 'email' },
+      { name: 'phone', label: 'Phone' },
+      { name: 'billToStreetNumber', label: 'Street Number',section: 'Bill to Address' },
+      { name: 'billToStreetName', label: 'Street Name' },
+      { name: 'billToCity', label: 'City' },
+      { name: 'billToState', label: 'State',type: 'select' , lookup: 'states'},
+      { name: 'billToCountry', label: 'Country',type: 'select' , lookup: 'countries'},
+      { name: 'billToPin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
+      { name: 'region', label: 'Region', required: false },
+      { name: 'billToPan', label: 'PAN', uppercase: true },
+      { name: 'billToGstin', label: 'GSTIN', uppercase: true },
+
+      { name: 'shipToAddress', label: 'Ship to Address', section: 'Ship to Address' },
+      { name: 'shipToStreetNumber', label: 'Street Number'},
+      { name: 'shipToStreetName', label: 'Street Name' },
+      { name: 'shipToCity', label: 'City' },
+      { name: 'shipToState', label: 'State',type: 'select' , lookup: 'states'},
+      { name: 'shipToCountry', label: 'Country',type: 'select' , lookup: 'countries'},
+      { name: 'shipToPin', label: 'PIN Code' ,type: 'select' , lookup: 'pincodes'},
+      { name: 'shipToRegion', label: 'Region', required: false },
+      { name: 'contactPerson', label: 'Contact Person' },
+      { name: 'contactPhone', label: 'Contact Phone', type: 'tel' },
+      { name: 'contactEmail', label: 'Contact Email', type: 'email' },
+      { name: 'shipToPan', label: 'PAN', uppercase: true },
+      { name: 'shipToGstin', label: 'GSTIN', uppercase: true },
+
+      { name: 'accountNumber', label: 'Account Number', section: 'Bank Account Details' },
+      { name: 'ifscCode', label: 'IFSC Code', uppercase: true },
+
+      {
+        name: 'msmestatus',
+        label: 'MSME Status',
+        type: 'select',
+        options: ['Registered', 'Not Registered'], section: 'MSME Details'
+      },
+      { name: 'msmeNumber', label: 'MSME Number' , visibleWhen: [
+        { field: 'msmestatus', values: ['Registered'] }
+      ]},
+      {
+        name: 'Activity',
+        label: 'Activity',
+        type: 'select',
+        options: ['Manufacturing', 'Service', 'Trading'], visibleWhen: [
+          { field: 'msmestatus', values: ['Registered'] }
+        ]
+      },
+    ]}
+  />
 )
 
 export const InvoicePage = () => (
@@ -54,9 +73,9 @@ export const InvoicePage = () => (
     { name: 'consigneeStreetNumber', label: 'Street Number' },
     { name: 'consigneeStreetName', label: 'Street Name' },
     { name: 'consigneeCity', label: 'City' },
-    { name: 'consigneeState', label: 'State' },
-    { name: 'consigneeCountry', label: 'Country' },
-    { name: 'consigneePin', label: 'PIN Code' },
+    { name: 'consigneeState', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'consigneeCountry', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'consigneePin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
     { name: 'consigneeRegion', label: 'Region' },
     { name: 'consigneePan', label: 'PAN' },
     { name: 'consigneeGstin', label: 'GSTIN' },
@@ -64,9 +83,9 @@ export const InvoicePage = () => (
     { name: 'buyerStreetNumber', label: 'Street Number' },
     { name: 'buyerStreetName', label: 'Street Name' },
     { name: 'buyerCity', label: 'City' },
-    { name: 'buyerState', label: 'State' },
-    { name: 'buyerCountry', label: 'Country' },
-    { name: 'buyerPin', label: 'PIN Code' },
+    { name: 'buyerState', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'buyerCountry', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'buyerPin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
     { name: 'buyerRegion', label: 'Region' },
     { name: 'buyerPan', label: 'PAN' },
     { name: 'buyerGstin', label: 'GSTIN' },
@@ -102,9 +121,9 @@ export const ProformaInvoicePage = () => (
     { name: 'consigneeStreetNumber', label: 'Street Number' },
     { name: 'consigneeStreetName', label: 'Street Name' },
     { name: 'consigneeCity', label: 'City' },
-    { name: 'consigneeState', label: 'State' },
-    { name: 'consigneeCountry', label: 'Country' },
-    { name: 'consigneePin', label: 'PIN Code' },
+    { name: 'consigneeState', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'consigneeCountry', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'consigneePin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
     { name: 'consigneeRegion', label: 'Region' },
     { name: 'consigneePan', label: 'PAN' },
     { name: 'consigneeGstin', label: 'GSTIN' },
@@ -112,9 +131,9 @@ export const ProformaInvoicePage = () => (
     { name: 'buyerStreetNumber', label: 'Street Number' },
     { name: 'buyerStreetName', label: 'Street Name' },
     { name: 'buyerCity', label: 'City' },
-    { name: 'buyerState', label: 'State' },
-    { name: 'buyerCountry', label: 'Country' },
-    { name: 'buyerPin', label: 'PIN Code' },
+    { name: 'buyerState', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'buyerCountry', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'buyerPin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
     { name: 'buyerRegion', label: 'Region' },
     { name: 'buyerPan', label: 'PAN' },
     { name: 'buyerGstin', label: 'GSTIN' },
@@ -131,30 +150,32 @@ export const ProformaInvoicePage = () => (
 )
 
 export const QuotationPage = () => (
-  <ModuleDataPage module="ar" title="Quotation" fields={[
-    { name: 'quotationNumber', label: 'Quotation number' },
-    { name: 'quotationDate', label: 'Quotation date', type: 'date' },
-    { name: 'customer', label: 'Customer', type: 'select', lookup: 'customers' },
-    { name: 'streetNumber', label: 'Street Number' },
-    { name: 'streetName', label: 'Street Name' },
-    { name: 'city', label: 'City' },
-    { name: 'state', label: 'State' },
-    { name: 'country', label: 'Country' },
-    { name: 'pin', label: 'PIN Code' },
-    { name: 'region', label: 'Region' },
-    { name: 'itemcount', label: 'Item count', type: 'number' },
-    { name: 'item', label: 'Item' },
-    { name: 'quantity', label: 'Quantity', type: 'number' },
-    { name: 'rate', label: 'Rate', type: 'number' },
-    { name: 'amount', label: 'Amount', type: 'number' },
-    { name: 'gst', label: 'GST', type: 'number' },
-    { name: 'totalAmount', label: 'Grand Total', type: 'number' },
-    { name: 'termsofdelivery', label: 'Terms of Delivery' },
-    { name: 'paymentterms', label: 'Payment Terms' },
-    { name: 'createdBy', label: 'Created by' },
-    { name: 'checkedBy', label: 'Checked by' },
-    { name: 'approvedBy', label: 'Approved by' }
-  ]} />
+  <ModuleDataPage
+    module="ar"
+    title="Quotation"
+    fields={[
+      { name: 'quotationNumber', label: 'Quotation Number' },
+      { name: 'quotationDate', label: 'Quotation Date', type: 'date' },
+      { name: 'customer', label: 'Customer', type: 'select', lookup: 'customers' },
+      { name: 'streetNumber', label: 'Street Number' },
+      { name: 'streetName', label: 'Street Name' },
+      { name: 'city', label: 'City' },
+      { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+      { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+      { name: 'pin', label: 'PIN Code', type: 'select', lookup: 'pincodes' },
+      { name: 'region', label: 'Region' },
+      { name: 'grandAmount', label: 'Grand Total', type: 'number' },
+      { name: 'termsofdelivery', label: 'Terms of Delivery' },
+      { name: 'paymentterms', label: 'Payment Terms' },
+    ]}
+    itemFields={[
+      { name: 'item', label: 'Stock Item', type: 'select', lookup: 'stockItems' },
+      { name: 'quantity', label: 'Quantity', type: 'number' },
+      { name: 'rate', label: 'Rate', type: 'number' },
+      { name: 'amount', label: 'Amount', type: 'number' },
+      { name: 'gst', label: 'GST', type: 'number' }
+    ]}
+  />
 )
 
 export const TaxInvoicePage = () => (

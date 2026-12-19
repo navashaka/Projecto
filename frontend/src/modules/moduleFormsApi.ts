@@ -4,6 +4,7 @@ import type { ModuleId } from './types'
 const configuredApiUrl = import.meta.env.VITE_API_URL
   ?? import.meta.env.VITE_API_BASE_URL
   ?? 'http://localhost:8000'
+
 const baseURL =
   import.meta.env.DEV ||
   (typeof window !== 'undefined' &&
@@ -27,6 +28,8 @@ export type ModuleFormLookup = {
   label: string
   description?: string | null
   gstRate?: number | string | null
+  district?: string | null
+  city?: string | null
 }
 
 export type DesignationRecord = {
@@ -150,6 +153,33 @@ export type CostElementPayload = {
   name: string
 }
 
+// Pay Structure
+export type PayComponent = {
+  id?: number
+  name: string
+  type: 'Earning' | 'Deduction' | 'Employer Contribution' | 'Gross'
+  calculation:
+    | 'Fixed Amount'
+    | 'Percentage of CTC'
+    | 'Percentage of Basic'
+  value: string | number
+  costElement: string
+  glAccount?: string
+}
+
+export type PayStructureRecord = {
+  id: number
+  name: string
+  effective_from: string
+  components: PayComponent[]
+}
+
+export type PayStructurePayload = {
+  name: string
+  effective_from: string
+  components: PayComponent[]
+}
+
 const resourceByTitle: Partial<Record<ModuleId, Record<string, string>>> = {
   inventory: {
     'Unit of Measurement': 'units',
@@ -195,11 +225,17 @@ const unwrapError = (error: unknown): Error => {
     const message = Array.isArray(detail)
       ? detail.map((issue) => issue.msg).filter(Boolean).join('; ')
       : detail
+
     return new Error(
-      typeof message === 'string' && message ? message : error.message || 'Module API request failed.'
+      typeof message === 'string' && message
+        ? message
+        : error.message || 'Module API request failed.'
     )
   }
-  return error instanceof Error ? error : new Error('Module API request failed.')
+
+  return error instanceof Error
+    ? error
+    : new Error('Module API request failed.')
 }
 
 const request = async <T,>(operation: () => Promise<T>): Promise<T> => {
@@ -218,6 +254,7 @@ const companyHolidaysPath = '/api/v1/company-holidays/'
 const salaryDetailsPath = '/api/v1/salary-details/'
 const attendancePath = '/api/v1/attendance/'
 const costElementsPath = '/api/v1/gl-transactions/cost-elements'
+const payStructuresPath = '/api/v1/pay-structures/'
 
 export const getDesignations = () =>
   request(() =>
@@ -338,6 +375,43 @@ export const deleteCostElement = (id: number) =>
       `${costElementsPath}/${encodeURIComponent(id)}`
     )
   )
+  // Pay Structure API functions
+export const getPayStructures = () =>
+  request(() =>
+    moduleFormsApi.get<PayStructureRecord[]>(payStructuresPath)
+      .then((response) => response.data)
+  )
+
+export const getPayStructure = (id: number) =>
+  request(() =>
+    moduleFormsApi.get<PayStructureRecord>(
+      `${payStructuresPath}${encodeURIComponent(id)}`
+    ).then((response) => response.data)
+  )
+
+export const createPayStructure = (payload: PayStructurePayload) =>
+  request(() =>
+    moduleFormsApi.post<PayStructureRecord>(payStructuresPath, payload)
+      .then((response) => response.data)
+  )
+
+export const updatePayStructure = (
+  id: number,
+  payload: PayStructurePayload
+) =>
+  request(() =>
+    moduleFormsApi.put<PayStructureRecord>(
+      `${payStructuresPath}${encodeURIComponent(id)}`,
+      payload
+    ).then((response) => response.data)
+  )
+
+export const deletePayStructure = (id: number) =>
+  request(() =>
+    moduleFormsApi.delete(
+      `${payStructuresPath}${encodeURIComponent(id)}`
+    )
+  )
 
 const resourcePath = (module: ModuleId, resource: string) =>
   `/api/v1/module-forms/${encodeURIComponent(module)}/${encodeURIComponent(resource)}`
@@ -348,10 +422,15 @@ export const getModuleFormRecords = (module: ModuleId, resource: string) =>
       .then((response) => response.data)
   )
 
-export const getModuleFormRecord = (module: ModuleId, resource: string, id: string) =>
+export const getModuleFormRecord = (
+  module: ModuleId,
+  resource: string,
+  id: string
+) =>
   request(() =>
-    moduleFormsApi.get<ModuleFormRecord>(`${resourcePath(module, resource)}/${encodeURIComponent(id)}`)
-      .then((response) => response.data)
+    moduleFormsApi.get<ModuleFormRecord>(
+      `${resourcePath(module, resource)}/${encodeURIComponent(id)}`
+    ).then((response) => response.data)
   )
 
 export const createModuleFormRecord = (
@@ -360,8 +439,10 @@ export const createModuleFormRecord = (
   payload: Record<string, string>
 ) =>
   request(() =>
-    moduleFormsApi.post<ModuleFormRecord>(resourcePath(module, resource), { payload })
-      .then((response) => response.data)
+    moduleFormsApi.post<ModuleFormRecord>(
+      resourcePath(module, resource),
+      { payload }
+    ).then((response) => response.data)
   )
 
 export const updateModuleFormRecord = (
@@ -377,27 +458,56 @@ export const updateModuleFormRecord = (
     ).then((response) => response.data)
   )
 
-export const deleteModuleFormRecord = (module: ModuleId, resource: string, id: string) =>
+export const deleteModuleFormRecord = (
+  module: ModuleId,
+  resource: string,
+  id: string
+) =>
   request(() =>
-    moduleFormsApi.delete(`${resourcePath(module, resource)}/${encodeURIComponent(id)}`)
+    moduleFormsApi.delete(
+      `${resourcePath(module, resource)}/${encodeURIComponent(id)}`
+    )
   )
 
-export const getModuleFormLookups = (module: ModuleId, resource: string) =>
+export const getModuleFormLookups = (
+  module: ModuleId,
+  resource: string,
+  params?: {
+    country_id?: number | string
+    state_name?: string
+  }
+) =>
   request(() =>
-    moduleFormsApi
-      .get<ModuleFormLookup[]>(
-        `/api/v1/module-forms/${encodeURIComponent(module)}/lookups/${encodeURIComponent(resource)}`
-      )
-      .then((response) => response.data)
+    moduleFormsApi.get<ModuleFormLookup[]>(
+      `/api/v1/module-forms/${encodeURIComponent(module)}/lookups/${encodeURIComponent(resource)}`,
+      {
+        params: {
+          ...(params?.country_id
+            ? { country_id: params.country_id }
+            : {}),
+          ...(params?.state_name
+            ? { state_name: params.state_name }
+            : {})
+        }
+      }
+    ).then((response) => response.data)
   )
 
-export const uploadModuleFormFile = (module: ModuleId, file: File) =>
+export const uploadModuleFormFile = (
+  module: ModuleId,
+  file: File
+) =>
   request(() => {
     const formData = new FormData()
     formData.append('file', file)
+
     return moduleFormsApi
-      .post<{ path: string }>(`/api/v1/module-forms/${module}/uploads`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      })
+      .post<{ path: string }>(
+        `/api/v1/module-forms/${encodeURIComponent(module)}/uploads`,
+        formData,
+        {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        }
+      )
       .then((response) => response.data)
   })
