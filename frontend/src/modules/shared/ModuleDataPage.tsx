@@ -67,6 +67,15 @@ type BudgetRow = {
 
 type DynamicRow = {
   id: string
+  quantity?: string
+  rate?: string
+  gstrate?: string
+  value?: string
+  tax?: string
+  totalAmount?: string
+  description?: string
+  hsn?: string
+  uom?: string
 }
 
 type HealthInsuranceMember = {
@@ -237,6 +246,7 @@ const ModuleDataPage = ({
   onFieldChange,
 }: ModuleDataPageProps) => {
   const [sameAsBillTo, setSameAsBillTo] = useState(false)
+  const [sameAsBuyer, setSameAsBuyer] = useState(false)
   const [records, setRecords] = useState<PageRecord[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [isLoadingRecords, setIsLoadingRecords] = useState(false)
@@ -253,6 +263,8 @@ const ModuleDataPage = ({
   const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>([
     { id: crypto.randomUUID() }
   ])
+  
+  const [, setProformaGrandTotal] = useState(0)
   const [indentItemSelections, setIndentItemSelections] = useState<Record<string, string>>({})
   const [indentReviewValues, setIndentReviewValues] = useState<Record<string, string> | null>(null)
   const [indentSubmissionStarted, setIndentSubmissionStarted] = useState(false)
@@ -269,9 +281,13 @@ const ModuleDataPage = ({
   const isDesignationPage = module === 'hr' && title === 'Employee Hierarchy'
   const isCompanyHolidayPage = module === 'hr' && title === 'Company Holidays'
   const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
-  const isInventoryDetailForm = module === 'inventory' && itemFields.length > 0
+  const isInventoryDetailForm =
+  itemFields.length > 0 &&
+  (module === 'inventory' ||
+    (module === 'ar' && title === 'Proforma Invoice'))
   const isStockItemPage = module === 'inventory' && title === 'Stock Item'
   const isIndentPage = module === 'inventory' && title === 'Indent'
+  const isProformaInvoice = module === 'ar' && title === 'Proforma Invoice'
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
   const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
   const isHRRecordForm = Boolean(hrFormType)
@@ -778,6 +794,11 @@ const ModuleDataPage = ({
     }
   }
 
+const getInputForRow = (rowId: string, fieldName: string) =>
+  formRef.current?.querySelector<HTMLInputElement>(
+    `[name="inventoryItem_${rowId}_${fieldName}"]`
+  )
+
   const renderDynamicField = (
     field: ModulePageField,
     rowId: string,
@@ -846,10 +867,33 @@ const ModuleDataPage = ({
             required={field.required ?? !isCandidateEnquiry}
             readOnly={field.readOnly}
             onChange={(e) => {
-              if (field.uppercase) {
-                e.currentTarget.value = e.currentTarget.value.toUpperCase()
-              }
-            }}
+  const input = e.currentTarget
+
+  const normalizedFieldName = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+if (
+  field.uppercase ||
+  normalizedFieldName.includes('pan') ||
+  normalizedFieldName.includes('gstin')
+) {
+  input.value = input.value.toUpperCase()
+}
+
+  if (field.name === 'quantity' || field.name === 'rate') {
+    const prefix = inputName.replace(/_(quantity|rate|amount)$/, '')
+    const form = input.form
+
+    const quantity = Number(
+      (form?.elements.namedItem(`${prefix}_quantity`) as HTMLInputElement)?.value || 0
+    )
+    const rate = Number(
+      (form?.elements.namedItem(`${prefix}_rate`) as HTMLInputElement)?.value || 0
+    )
+
+    const amount = form?.elements.namedItem(`${prefix}_amount`) as HTMLInputElement
+    if (amount) amount.value = String(quantity * rate)
+  }
+}}
           />
         )}
       </div>
@@ -2026,12 +2070,67 @@ const ModuleDataPage = ({
               return (
                 <Fragment key={`${field.name}-${index}`}>
                   {field.section && (
-                    <div className="col-12 mt-2">
-                      <h2 className="h5 border-bottom pb-2 mb-2">
-                        {field.section}
-                      </h2>
+  <div className="col-12 mt-2">
+    <h2 className="h5 border-bottom pb-2 mb-2">
+      {field.section}
+    </h2>
 
-                      {module === 'ar' && field.name === 'shipToAddress' && (
+    {(title === 'Invoice' || title === 'Proforma Invoice') &&
+      module === 'ar' &&
+      field.name === 'buyer' && (
+        <div className="form-check mb-3">
+          <input
+            className="form-check-input"
+            type="checkbox"
+            id="sameAsBuyer"
+            checked={sameAsBuyer}
+            onChange={(e) => {
+              const checked = e.target.checked
+              setSameAsBuyer(checked)
+
+              if (checked) {
+                const fieldPairs = [
+                  ['consignee', 'buyer'],
+                  ['consigneeStreetNumber', 'buyerStreetNumber'],
+                  ['consigneeStreetName', 'buyerStreetName'],
+                  ['consigneeCity', 'buyerCity'],
+                  ['consigneeCountry', 'buyerCountry'],
+                  ['consigneeState', 'buyerState'],
+                  ['consigneePin', 'buyerPin'],
+                  ['consigneeRegion', 'buyerRegion'],
+                  ['consigneePan', 'buyerPan'],
+                  ['consigneeGstin', 'buyerGstin'],
+                ]
+
+                fieldPairs.forEach(([source, target]) => {
+                  const sourceField =
+                    formRef.current?.querySelector<
+                      HTMLInputElement | HTMLSelectElement
+                    >(`[name="${source}"]`)
+
+                  const targetField =
+                    formRef.current?.querySelector<
+                      HTMLInputElement | HTMLSelectElement
+                    >(`[name="${target}"]`)
+
+                  if (sourceField && targetField) {
+                    targetField.value = sourceField.value
+                    targetField.dispatchEvent(
+                      new Event('change', { bubbles: true })
+                    )
+                  }
+                })
+              }
+            }}
+          />
+
+          <label className="form-check-label" htmlFor="sameAsBuyer">
+            Same as Consignee
+          </label>
+        </div>
+      )}
+
+    {module === 'ar' && field.name === 'shipToAddress' && (
                         <div className="form-check mb-3">
                           <input
                             className="form-check-input"
@@ -2213,6 +2312,41 @@ if (currentName.includes('state') && pinField?.lookup) {
                               }
                             }
                           }
+                          if (
+  module === 'ar' &&
+  ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title) &&
+  ['customer', 'consignee'].includes(field.name)
+) {
+                            const selectedCustomer = (
+                              lookupOptions[`field:${field.name}`] ??
+                              lookupOptions[field.lookup ?? 'customers']
+                            )?.find((option) => String(option.id) === value)
+                            console.log('CUSTOMER DATA:', selectedCustomer)
+
+                            const addressFields = [
+                              'streetNumber',
+                              'streetName',
+                              'city',
+                              'state',
+                              'country',
+                              'pin',
+                              'region'
+                            ]
+
+                            addressFields.forEach((name) => {
+                              const input = formRef.current?.querySelector<
+                                HTMLInputElement | HTMLSelectElement
+                              >(`[name="${name}"]`)
+
+                              const customerValue = (
+  selectedCustomer as (ModuleFormLookup & Record<string, unknown>) | undefined
+)?.[name]
+
+                              if (input && customerValue !== undefined) {
+                                input.value = String(customerValue ?? '')
+                              }
+                            })
+                          }
                           onFieldChange?.(field.name, value)
                         }}
                       >
@@ -2260,10 +2394,16 @@ if (currentName.includes('state') && pinField?.lookup) {
                         readOnly={field.readOnly}
                         defaultValue={field.defaultValue}
                         onChange={(e) => {
-                          if (field.uppercase) {
-                            e.currentTarget.value = e.currentTarget.value.toUpperCase()
-                          }
-                        }}
+  const normalizedFieldName = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+  if (
+    field.uppercase ||
+    normalizedFieldName.includes('pan') ||
+    normalizedFieldName.includes('gstin')
+  ) {
+    e.currentTarget.value = e.currentTarget.value.toUpperCase()
+  }
+}}
                       />
                     )}
                   </div>
@@ -2279,38 +2419,64 @@ if (currentName.includes('state') && pinField?.lookup) {
                   </h2>
                 </div>
 
-                {inventoryItemRows.map((row, rowIndex) => (
-                  <Fragment key={row.id}>
-                    <div className="col-12">
-                      <div className="d-flex justify-content-between align-items-center">
-                        <strong>Item {rowIndex + 1}</strong>
-                        {inventoryItemRows.length > 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-outline-danger btn-sm"
-                            onClick={() => {
-                              setInventoryItemRows((current) =>
-                                current.filter((item) => item.id !== row.id)
-                              )
-                              if (isIndentPage) {
-                                setIndentItemSelections((current) => {
-                                  const next = { ...current }
-                                  delete next[row.id]
-                                  return next
-                                })
-                              }
-                            }}
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {itemFields.map((field) =>
-                      renderDynamicField(field, row.id, 'inventoryItem')
-                    )}
-                  </Fragment>
-                ))}
+              {isInventoryDetailForm && (
+  <Fragment>
+    
+
+    {inventoryItemRows.map((row, rowIndex) => (
+      <Fragment key={row.id}>
+        <div className="col-12">
+          <div className="d-flex justify-content-between align-items-center">
+            <strong>Item {rowIndex + 1}</strong>
+
+            {inventoryItemRows.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm"
+                onClick={() => {
+                  setInventoryItemRows((current) =>
+                    current.filter((item) => item.id !== row.id)
+                  )
+
+                  if (isProformaInvoice) {
+                    const remainingTotal = inventoryItemRows
+                      .filter((item) => item.id !== row.id)
+                      .reduce(
+                        (total, item) =>
+                          total + Number(
+                            getInputForRow(item.id, 'totalAmount')?.value || 0
+                          ),
+                        0
+                      )
+                    setProformaGrandTotal(Number(remainingTotal.toFixed(2)))
+                  }
+
+                  if (isIndentPage) {
+                    setIndentItemSelections((current) => {
+                      const next = { ...current }
+                      delete next[row.id]
+                      return next
+                    })
+                  }
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+
+        {itemFields.map((field) =>
+          renderDynamicField(field, row.id, 'inventoryItem')
+        )}
+      </Fragment>
+    ))}
+
+    <div className="col-12">
+      
+    </div>
+  </Fragment>
+)}
 
                 <div className="col-12">
                   <button
