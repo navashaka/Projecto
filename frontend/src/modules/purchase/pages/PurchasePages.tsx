@@ -17,10 +17,14 @@ export const VendorPage = () => (
     { name: 'bankName', label: 'Bank Name' },
     { name: 'accountNumber', label: 'Account Number' },
     { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'msmeDetails', label: 'MSME Details', section: 'MSME Details' },
-    { name: 'msmeStatus', label: 'MSME Status', type: 'select', options: ['Registered', 'Unregistered'] },
-    { name: 'msmeNumber', label: 'MSME Number' },
-    { name: 'activity', label: 'Activity', type: 'select', options: ['Manufacturing', 'Service', 'Trading'] },
+    { name: 'msmestatus', label: 'MSME Status', type: 'select', options: ['Registered', 'Unregistered'] },
+    { name: 'msmeNumber', label: 'MSME Number' , visibleWhen: [
+        { field: 'msmestatus', values: ['Registered'] }
+      ]},
+    
+    { name: 'activity', label: 'Activity', type: 'select', options: ['Manufacturing', 'Service', 'Trading'], visibleWhen: [
+        { field: 'msmestatus', values: ['Registered'] }
+      ]},
   ]} />
 )
 
