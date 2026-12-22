@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { createWorker } from 'tesseract.js'
 import {
   createHRFormRecord,
   getHREmployeeByCode,
@@ -14,6 +15,7 @@ import {
 import {
   createPurchaseRecord,
   deletePurchaseRecord,
+  extractQuotationDocument,
   getPurchaseRecords,
   updatePurchaseRecord,
   type PurchaseFormRecord,
@@ -43,6 +45,7 @@ import {
   type SalaryDetailsRecord
 } from '../moduleFormsApi'
 import ModulePageFrame from './ModulePageFrame'
+import { getProfiles } from '../profile/api'
 import type { ModuleId, ModulePageField } from '../types'
 
 type ModuleDataPageProps = {
@@ -50,11 +53,15 @@ type ModuleDataPageProps = {
   title: string
   fields: ModulePageField[]
   itemFields?: ModulePageField[]
+  secondaryItemFields?: ModulePageField[]
+  itemSectionTitle?: string
+  itemAddLabel?: string
+  secondaryItemSectionTitle?: string
+  secondaryItemAddLabel?: string
   onSave?: (values: Record<string, string>) => Promise<unknown>
   embedded?: boolean
   onFieldChange?: (fieldName: string, value: string) => void
 }
-
 type PageRecord = {
   id: string
   values: Record<string, string>
@@ -151,10 +158,12 @@ const numberToWords = (value: number): string => {
       result += `${ones[Math.floor(n / 100)]} Hundred `
       n %= 100
     }
+
     if (n >= 20) {
       result += `${tens[Math.floor(n / 10)]} `
       n %= 10
     }
+
     if (n > 0) result += `${ones[n]} `
     return result.trim()
   }
@@ -180,6 +189,22 @@ const numberToWords = (value: number): string => {
 
   const paise = Math.round((value - whole) * 100)
   return `${parts.join(' ')} Rupees${paise ? ` and ${belowThousand(paise)} Paise` : ''} Only`
+}
+
+const quotationExtractValues = (text: string): Record<string, string> => {
+  const read = (pattern: RegExp) => text.match(pattern)?.[1]?.trim() ?? ''
+  return {
+    vendorname: read(/vendor(?:\s+name)?\s*[:=-]\s*([^\n]+)/i),
+    quotationNumber: read(/quotation(?:\s+(?:number|no\.?))?\s*[:=-]\s*([^\n]+)/i),
+    quotationDate: read(/quotation\s+date\s*[:=-]\s*([^\n]+)/i),
+    item: read(/(?:product|item)(?:\s+description)?\s*[:=-]\s*([^\n]+)/i),
+    description: read(/(?:product|item)\s+description\s*[:=-]\s*([^\n]+)/i),
+    quantity: read(/quantity\s*[:=-]\s*([0-9.,]+)/i),
+    uom: read(/(?:uom|unit)\s*[:=-]\s*([^\n]+)/i),
+    rate: read(/(?:vendor(?:-wise)?\s+)?rate\s*[:=-]\s*([0-9.,]+)/i),
+    amount: read(/(?:vendor(?:-wise)?\s+)?amount\s*[:=-]\s*([0-9.,]+)/i),
+    gstRate: read(/(?:tax|gst)\s*[:=-]\s*([0-9.,]+)/i)
+  }
 }
 
 const toSnakeCase = (value: string): string =>
@@ -258,11 +283,15 @@ export const ModuleDataPage = ({
   title,
   fields,
   itemFields = [],
+  secondaryItemFields = [],
+  itemSectionTitle = 'Item Details',
+  itemAddLabel = '+ Add Item',
+  secondaryItemSectionTitle = 'Additional Details',
+  secondaryItemAddLabel = '+ Add Details',
   onSave,
   embedded = false,
   onFieldChange,
 }: ModuleDataPageProps) => {
-  const [sameAsBillTo, setSameAsBillTo] = useState(false)
   const [records, setRecords] = useState<PageRecord[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [isLoadingRecords, setIsLoadingRecords] = useState(false)
@@ -279,6 +308,9 @@ export const ModuleDataPage = ({
   const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>([
     { id: crypto.randomUUID() }
   ])
+  const [secondaryInventoryItemRows, setSecondaryInventoryItemRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
   
   const [, setProformaGrandTotal] = useState(0)
   const [indentItemSelections, setIndentItemSelections] = useState<Record<string, string>>({})
@@ -291,9 +323,15 @@ export const ModuleDataPage = ({
   const customerRequests = useRef<Record<string, number>>({})
   const [sameAsConsignee, setSameAsConsignee] = useState(false)
   const fieldsRef = useRef(fields)
+  const itemFieldsRef = useRef(itemFields)
+  const secondaryItemFieldsRef = useRef(secondaryItemFields)
   useEffect(() => {
     fieldsRef.current = fields
   }, [fields])
+  useEffect(() => {
+    itemFieldsRef.current = itemFields
+    secondaryItemFieldsRef.current = secondaryItemFields
+  }, [itemFields, secondaryItemFields])
   const isTravellingAdvance = module === 'hr' && title === 'Travelling Advance'
   const isCandidateEnquiry = module === 'hr' && title === 'Candidate Enquiry'
   const isOnEmployment = module === 'hr' && title === 'On Employment'
@@ -302,7 +340,7 @@ export const ModuleDataPage = ({
   const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
   const isInventoryDetailForm =
   itemFields.length > 0 &&
-  (module === 'inventory' ||
+  (module === 'inventory' || module === 'purchase' ||
     (module === 'ar' &&
       ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title)))
   const isStockItemPage = module === 'inventory' && title === 'Stock Item'
@@ -550,10 +588,21 @@ export const ModuleDataPage = ({
       values[field.name] =
         value === null || value === undefined ? '' : String(value)
     })
+    const data: Record<string, unknown> = { ...item.payload }
+    for (const collection of ['items', 'vendors', 'addresses', 'bankAccounts']) {
+      if (typeof data[collection] === 'string') {
+        try {
+          const parsed = JSON.parse(data[collection])
+          data[collection] = Array.isArray(parsed) ? parsed : []
+        } catch {
+          data[collection] = []
+        }
+      }
+    }
     return {
       id: String(item.id ?? index),
       values,
-      data: item.payload
+      data
     }
   }, [])
 
@@ -594,8 +643,26 @@ export const ModuleDataPage = ({
       setError('')
       try {
         if (isCandidateEnquiry) {
-          const data = await getUserEnquiries()
-          if (!cancelled) setRecords(data.map(mapCandidateEnquiryRecord))
+          const lookupNames = [
+            ...new Set(
+              fieldsRef.current.flatMap((field) =>
+                field.lookup ? [field.lookup] : []
+              )
+            )
+          ].filter((lookup) => !['states', 'pincodes'].includes(lookup))
+          const [data, lookups] = await Promise.all([
+            getUserEnquiries(),
+            Promise.all(
+              lookupNames.map(async (lookup) => [
+                lookup,
+                await getModuleFormLookups(module, lookup)
+              ] as const)
+            )
+          ])
+          if (!cancelled) {
+            setRecords(data.map(mapCandidateEnquiryRecord))
+            setLookupOptions(Object.fromEntries(lookups))
+          }
         } else if (isCompanyHolidayPage) {
           const data = await getCompanyHolidays()
           if (!cancelled) setRecords(data.map(mapCompanyHolidayRecord))
@@ -655,13 +722,65 @@ export const ModuleDataPage = ({
           const data = await getDesignations()
           if (!cancelled) setRecords(data.map(mapDesignationRecord))
         } else if (purchaseFormType) {
-          const data = await getPurchaseRecords(purchaseFormType)
-          if (!cancelled) setRecords(data.map(mapPurchaseFormRecord))
+          const lookupNames = [
+            ...new Set([
+              ...fieldsRef.current,
+              ...itemFieldsRef.current,
+              ...secondaryItemFieldsRef.current
+            ].flatMap((field) => field.lookup ? [field.lookup] : []))
+          ].filter((lookup) => !['states', 'pincodes'].includes(lookup))
+          const profileLookupNames = lookupNames.filter(
+            (lookup) => ['name&address', 'address'].includes(lookup)
+          )
+          const regularLookupNames = lookupNames.filter(
+            (lookup) => !profileLookupNames.includes(lookup)
+          )
+          const [data, lookups] = await Promise.all([
+            getPurchaseRecords(purchaseFormType),
+            Promise.all(
+              regularLookupNames.map(async (lookup) => [
+                lookup,
+                await getModuleFormLookups(module, lookup)
+              ] as const)
+            )
+          ])
+          const profileOptions = profileLookupNames.length
+            ? await getProfiles()
+            : []
+          const profileLookups = profileLookupNames.map((lookup) => [
+            lookup,
+            profileOptions.map((profile) => {
+              const address = [
+                profile.streetNameRoadNo,
+                profile.areaColony,
+                profile.city,
+                profile.state,
+                profile.pinCode,
+                profile.country
+              ].filter(Boolean).join(', ')
+              return {
+                id: profile.id,
+                label:
+                  lookup === 'name&address'
+                    ? `${String(profile.nameOfOrganization ?? '')} - ${address}`
+                    : address
+              }
+            })
+          ] as const)
+          if (!cancelled) {
+            setRecords(data.map(mapPurchaseFormRecord))
+            setLookupOptions(Object.fromEntries([...lookups, ...profileLookups]))
+          }
         } else if (moduleFormResource) {
           const [data, lookups] = await Promise.all([
             getModuleFormRecords(module, moduleFormResource),
             Promise.all(
-              [...new Set(fieldsRef.current.flatMap((field) => field.lookup ? [field.lookup] : []))]
+              [...new Set([
+                ...fieldsRef.current,
+                ...(module === 'ar' && ['Quotation', 'Invoice'].includes(title)
+                  ? itemFieldsRef.current
+                  : [])
+              ].flatMap((field) => field.lookup ? [field.lookup] : []))]
   .filter((lookup) => !['states', 'pincodes'].includes(lookup))
   .map(async (lookup) => [lookup, await getModuleFormLookups(module, lookup)] as const)
             )
@@ -771,6 +890,121 @@ export const ModuleDataPage = ({
     }
   }
 
+    const fillPurchaseVendor = async (id: string) => {
+      if (!id) return
+      const vendor = (await getPurchaseRecords('vendors')).find(
+        (record) => String(record.id) === id
+      )
+      if (!vendor) return
+      const payload = vendor.payload
+      const values: Record<string, string> = {
+        vendorId: id,
+        streetNumber: payload.streetNumber ?? '',
+        streetName: payload.streetName ?? '',
+        city: payload.city ?? '',
+        state: payload.state ?? '',
+        country: payload.country ?? '',
+        zipcode: payload.zipcode ?? '',
+        bankDetails: payload.bankDetails ?? '',
+        bankName: payload.bankName ?? '',
+        accountNumber: payload.accountNumber ?? '',
+        ifscCode: payload.ifscCode ?? ''
+      }
+      for (const [name, value] of Object.entries(values)) {
+        const input = formInput(name)
+        if (input) input.value = value
+      }
+      const countryField = fields.find(
+        (field) => geoKind(field) === 'country'
+      )
+      if (countryField) {
+        const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+          (option) => option.label === values.country
+        )
+        const countryInput = formInput(countryField.name)
+        if (countryInput && countryOption) {
+          countryInput.value = String(countryOption.id)
+        }
+        await loadGeo(
+          countryField,
+          values.country,
+          values.state,
+          values.zipcode
+        )
+        const stateField = geoField(countryField, 'state')
+        const pinField = geoField(countryField, 'pin')
+        if (stateField && formInput(stateField.name)) {
+          formInput(stateField.name)!.value = values.state
+        }
+        if (pinField && formInput(pinField.name)) {
+          formInput(pinField.name)!.value = values.zipcode
+        }
+      }
+    }
+
+    const fillPurchaseOrder = async (id: string) => {
+      if (!id) return
+      const order = (await getPurchaseRecords('orders')).find(
+        (record) => String(record.id) === id
+      )
+      if (!order) return
+      const payload = order.payload
+      const values: Record<string, string> = {
+        purchaseOrderId: id,
+        purchaseOrderDate: payload.orderDate ?? '',
+        PurchaseOrderValueBeforeGST: payload.totalAmount ?? '',
+        purchaseOrderValueAfterGST: payload.grandTotal ?? '',
+        vendorname: payload.vendorname ?? '',
+        streetNumber: payload.streetNumber ?? '',
+        streetName: payload.streetName ?? '',
+        city: payload.city ?? '',
+        state: payload.state ?? '',
+        country: payload.country ?? '',
+        zipcode: payload.zipcode ?? '',
+        bankDetails: payload.bankDetails ?? '',
+        bankName: payload.bankName ?? '',
+        accountNumber: payload.accountNumber ?? '',
+        ifscCode: payload.ifscCode ?? ''
+      }
+      for (const [name, value] of Object.entries(values)) {
+        const input = formInput(name)
+        if (input) input.value = value
+      }
+      const vendorInput = formInput('vendorname')
+      const vendorOption = lookupOptions.vendors?.find(
+        (option) => option.label === values.vendorname
+      )
+      if (vendorInput && vendorOption) {
+        vendorInput.value = String(vendorOption.id)
+      }
+      const countryField = fields.find(
+        (field) => geoKind(field) === 'country'
+      )
+      if (countryField) {
+        const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+          (option) => option.label === values.country
+        )
+        const countryInput = formInput(countryField.name)
+        if (countryInput && countryOption) {
+          countryInput.value = String(countryOption.id)
+        }
+        await loadGeo(
+          countryField,
+          values.country,
+          values.state,
+          values.zipcode
+        )
+        const stateField = geoField(countryField, 'state')
+        const pinField = geoField(countryField, 'pin')
+        if (stateField && formInput(stateField.name)) {
+          formInput(stateField.name)!.value = values.state
+        }
+        if (pinField && formInput(pinField.name)) {
+          formInput(pinField.name)!.value = values.zipcode
+        }
+      }
+    }
+
   const fillCustomer = async (selection: 'consignee' | 'buyer' | 'customer', id: string) => {
     const requestId = (customerRequests.current[selection] ?? 0) + 1
     customerRequests.current[selection] = requestId
@@ -796,6 +1030,28 @@ export const ModuleDataPage = ({
           const countries = lookupOptions.countries ?? []
           input.value = String(countries.find(option => option.label === text || String(option.id) === text)?.id ?? text)
         } else input.value = text
+      }
+      if (selection === 'customer' && title === 'Quotation') {
+        const deliveryAddress = formInput('addressOfDelivery')
+        if (deliveryAddress) {
+          const shipToAddress = source.shipToAddress
+          const shipToParts = [
+            source.shipToStreetNumber,
+            source.shipToStreetName,
+            source.shipToCity,
+            source.shipToState,
+            source.shipToCountry,
+            source.shipToPin,
+          ]
+          const composedShipToAddress = shipToParts
+            .filter((part) => part != null && String(part).trim())
+            .join(', ')
+          deliveryAddress.value = String(
+            shipToAddress ??
+              composedShipToAddress ??
+              ''
+          )
+        }
       }
       const countryField = fields.find(field => field.name === (prefix ? `${prefix}Country` : 'country'))
       if (countryField) {
@@ -922,9 +1178,18 @@ const getInputForRow = (rowId: string, fieldName: string) =>
   formRef.current?.querySelector<HTMLInputElement>(
     `[name="inventoryItem_${rowId}_${fieldName}"]`
   )
-  const calculateFormValues = (form: HTMLFormElement) => {
+  const calculateFormValues = (
+    form: HTMLFormElement,
+    aggregateQuotationTotals = false
+  ) => {
+  const getElement = (name: string) =>
+    Array.from(form.elements).find(
+      (element) =>
+        'name' in element &&
+        String(element.name).toLowerCase() === name.toLowerCase()
+    ) as HTMLInputElement | undefined
   const getValue = (name: string) => {
-    const input = form.elements.namedItem(name) as HTMLInputElement | null
+    const input = getElement(name)
     return Number(input?.value || 0)
   }
 
@@ -937,7 +1202,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
 
   const prefixes = new Set(
     elements
-      .map((input) => input.name.replace(/_(quantity|rate|amount|gst|tax|totalAmount)$/i, ''))
+      .map((input) => input.name.replace(/_(quantity|rate|amount|gst|gstrate|tax|totalAmount)$/i, ''))
       .filter((name) => name !== '')
   )
 
@@ -960,12 +1225,32 @@ const getInputForRow = (rowId: string, fieldName: string) =>
       setValue(`${prefix}_totalAmount`, grandTotal)
     }
   })
+
+  if (aggregateQuotationTotals || title === 'Invoice') {
+    const itemAmount = elements
+      .filter((input) =>
+        input.name.startsWith('inventoryItem_') &&
+        input.name.endsWith('_amount')
+      )
+      .reduce((sum, input) => sum + Number(input.value || 0), 0)
+    const itemGst = elements
+      .filter((input) =>
+        input.name.startsWith('inventoryItem_') &&
+        input.name.endsWith('_gst')
+      )
+      .reduce((sum, input) => sum + Number(input.value || 0), 0)
+    setValue('total', itemAmount)
+    setValue('gst', itemGst)
+    setValue('grandTotal', itemAmount + itemGst)
+    if (title === 'Invoice') setValue('amountDue', itemAmount + itemGst)
+  }
 }
 
   const renderDynamicField = (
     field: ModulePageField,
     rowId: string,
-    sectionName: string
+    sectionName: string,
+    rowIndex?: number
   ) => {
     const inputId = `${sectionName}-${rowId}-${field.name}`
     const inputName = `${sectionName}_${rowId}_${field.name}`
@@ -986,19 +1271,177 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             value={isIndentPage && field.name === 'item' ? indentItemSelections[rowId] ?? '' : undefined}
             defaultValue={isIndentPage && field.name === 'item' ? undefined : ''}
             onChange={(event) => {
+              const kind = geoKind(field)
+              const countryField =
+                kind === 'country'
+                  ? field
+                  : itemFields.find(
+                      (candidate) =>
+                        geoKind(candidate) === 'country' &&
+                        geoPrefix(candidate) === geoPrefix(field)
+                    )
+              const stateField = itemFields.find(
+                (candidate) =>
+                  geoKind(candidate) === 'state' &&
+                  geoPrefix(candidate) === geoPrefix(field)
+              )
+              const pinField = itemFields.find(
+                (candidate) =>
+                  geoKind(candidate) === 'pin' &&
+                  geoPrefix(candidate) === geoPrefix(field)
+              )
+              if (kind === 'country' && stateField?.lookup) {
+                const stateInput = getInputForRow(rowId, stateField.name)
+                const pinInput = pinField
+                  ? getInputForRow(rowId, pinField.name)
+                  : null
+                if (stateInput) stateInput.value = ''
+                if (pinInput) pinInput.value = ''
+                getModuleFormLookups(module, stateField.lookup, {
+                  country_id: event.currentTarget.value
+                })
+                  .then((states) =>
+                    setLookupOptions((current) => ({
+                      ...current,
+                      [`field:${sectionName}_${rowId}_${stateField.name}`]: states,
+                      ...(pinField
+                        ? {
+                            [`field:${sectionName}_${rowId}_${pinField.name}`]: []
+                          }
+                        : {})
+                    }))
+                  )
+                  .catch((error) =>
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load states.'
+                    )
+                  )
+              }
+              if (kind === 'state' && countryField && pinField?.lookup) {
+                const countryValue =
+                  getInputForRow(rowId, countryField.name)?.value ?? ''
+                const pinInput = getInputForRow(rowId, pinField.name)
+                if (pinInput) pinInput.value = ''
+                getModuleFormLookups(module, pinField.lookup, {
+                  country_id: countryValue,
+                  state_name: event.currentTarget.value
+                })
+                  .then((pincodes) =>
+                    setLookupOptions((current) => ({
+                      ...current,
+                      [`field:${sectionName}_${rowId}_${pinField.name}`]: pincodes
+                    }))
+                  )
+                  .catch((error) =>
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load pincodes.'
+                    )
+                  )
+              }
               if (
-                module === 'ar' &&
-                (title === 'Invoice' || title === 'Proforma Invoice') &&
+                module === 'purchase' &&
+                field.name === 'vendorname' &&
+                event.currentTarget.value
+              ) {
+                const vendorId = event.currentTarget.value
+                getPurchaseRecords('vendors')
+                  .then(async (vendors) => {
+                    const vendor = vendors.find(
+                      (record) => String(record.id) === vendorId
+                    )
+                    if (!vendor) return
+                    const values: Record<string, string> = {
+                      streetNumber: vendor.payload.streetNumber ?? '',
+                      streetName: vendor.payload.streetName ?? '',
+                      city: vendor.payload.city ?? '',
+                      state: vendor.payload.state ?? '',
+                      country: vendor.payload.country ?? '',
+                      zipcode: vendor.payload.zipcode ?? ''
+                    }
+                    for (const [name, value] of Object.entries(values)) {
+                      const input = getInputForRow(rowId, name)
+                      if (input) input.value = value
+                    }
+                    const countryInput = getInputForRow(rowId, 'country')
+                    const countryOption = lookupOptions.countries?.find(
+                      (option) =>
+                        option.label === values.country ||
+                        String(option.id) === values.country
+                    )
+                    if (countryInput && countryOption) {
+                      countryInput.value = String(countryOption.id)
+                    }
+                    if (countryOption) {
+                      const states = await getModuleFormLookups(
+                        module,
+                        'states',
+                        { country_id: countryOption.id }
+                      )
+                      setLookupOptions((current) => ({
+                        ...current,
+                        [`field:inventoryItem_${rowId}_state`]: states
+                      }))
+                      const stateInput = getInputForRow(rowId, 'state')
+                      const stateOption = states.find(
+                        (option) =>
+                          option.label === values.state ||
+                          String(option.id) === values.state
+                      )
+                      if (stateInput && stateOption) {
+                        stateInput.value = String(stateOption.id)
+                      }
+                      if (stateOption) {
+                        const pincodes = await getModuleFormLookups(
+                          module,
+                          'pincodes',
+                          {
+                            country_id: countryOption.id,
+                            state_name: stateOption.label
+                          }
+                        )
+                        setLookupOptions((current) => ({
+                          ...current,
+                          [`field:inventoryItem_${rowId}_zipcode`]: pincodes
+                        }))
+                        const pinInput = getInputForRow(rowId, 'zipcode')
+                        const pinOption = pincodes.find(
+                          (option) =>
+                            option.label === values.zipcode ||
+                            String(option.id) === values.zipcode
+                        )
+                        if (pinInput && pinOption) {
+                          pinInput.value = String(pinOption.id)
+                        }
+                      }
+                    }
+                  })
+                  .catch((error) => {
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load vendor details.'
+                    )
+                  })
+              }
+              if (
+                ((module === 'ar' &&
+                  (title === 'Invoice' || title === 'Proforma Invoice')) ||
+                  module === 'purchase') &&
                 field.name.toLowerCase() === 'item' &&
                 event.currentTarget.value
               ) {
                 const selectedId = event.currentTarget.value
 
                 getModuleFormRecord('inventory', 'stock-items', selectedId)
-                  .then((record) => {
-                    const data = record as unknown as Record<string, unknown>
+                  .then(async (record) => {
+                    const data = record.payload as unknown as Record<string, unknown>
 
                     const setValue = (names: string[], value: unknown) => {
+                      if (value == null) return
                       const target = itemFields.find((f) =>
                         names.includes(f.name.toLowerCase().replace(/[^a-z0-9]/g, ''))
                       )
@@ -1008,11 +1451,43 @@ const getInputForRow = (rowId: string, fieldName: string) =>
                       }
                     }
 
-                    setValue(['description', 'itemdescription'], data.name ?? data.item_name)
-                    setValue(['hsn', 'hsncode'], data.hsn_code ?? data.hsn)
-                    setValue(['uom', 'unitofmeasure'], data.uom ?? data.unit)
+                    setValue(
+                      ['description', 'itemdescription'],
+                      data.description ??
+                        data.nameOfItem ??
+                        data.name ??
+                        data.item_name
+                    )
+                    setValue(
+                      ['hsn', 'hsncode'],
+                      data.hsn_code ??
+                        data.hsn ??
+                        data.hsnSac
+                    )
+                    const unitValue = data.unitOfMeasurement ?? data.uom ?? data.unit
+                    const unitLabel = lookupOptions.units?.find(
+                      (option) => String(option.id) === String(unitValue)
+                    )?.label
+                    let resolvedUnit = unitLabel
+                    if (!resolvedUnit && unitValue != null) {
+                      try {
+                        const unit = await getModuleFormRecord(
+                          'inventory',
+                          'units',
+                          String(unitValue)
+                        )
+                        resolvedUnit = String(
+                          unit.payload.symbol ??
+                            unit.payload.formalName ??
+                            unitValue
+                        )
+                      } catch (error) {
+                        console.error('Unit fetch failed:', error)
+                      }
+                    }
+                    setValue(['uom', 'unitofmeasure'], resolvedUnit ?? unitValue)
                     setValue(['rate', 'unitrate'], data.rate ?? data.sales_rate ?? data.price)
-                    setValue(['gst', 'taxrate'], data.gst_rate ?? data.tax_rate)
+                    setValue(['gst', 'taxrate', 'gstrate'], data.gstRate ?? data.gst_rate ?? data.tax_rate)
                     setValue(['grandtotal', 'totalamount'], data.total_amount ?? data.amount)
                   })
                   .catch((error) => console.error('Stock item fetch failed:', error))
@@ -1032,7 +1507,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
               Select {field.label.toLowerCase()}
             </option>
             {field.lookup
-              ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.map((option) => (
+              ? (lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup])?.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.label}
                   </option>
@@ -1050,6 +1525,11 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             name={inputName}
             required={field.required ?? !isCandidateEnquiry}
             readOnly={field.readOnly}
+            defaultValue={
+              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
+                ? String(rowIndex + 1)
+                : field.defaultValue
+            }
             rows={3}
           />
         ) : (
@@ -1060,10 +1540,15 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             type={field.type ?? 'text'}
             required={field.required ?? !isCandidateEnquiry}
             readOnly={field.readOnly}
+            defaultValue={
+              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
+                ? String(rowIndex + 1)
+                : field.defaultValue
+            }
             onChange={(e) => {
               const form = e.currentTarget.form
 if (form) {
-  calculateFormValues(form)
+  calculateFormValues(form, title === 'Quotation')
 }
   const input = e.currentTarget
 
@@ -1077,8 +1562,8 @@ if (
   input.value = input.value.toUpperCase()
 }
 
-  if (field.name === 'quantity' || field.name === 'rate') {
-    const prefix = inputName.replace(/_(quantity|rate|amount)$/, '')
+  if (['quantity', 'rate', 'gstRate'].includes(field.name)) {
+    const prefix = inputName.replace(/_(quantity|rate|gstRate|amount)$/, '')
     const form = input.form
 
     const quantity = Number(
@@ -1202,8 +1687,12 @@ if (
       })()
       setConditionalValues(normalizeConditionalValues(fields, record.values, lookupOptions))
       if (isInventoryDetailForm && record.data) {
-        const storedItems = Array.isArray(record.data.items)
-          ? record.data.items.filter(
+        const collectionName =
+          module === 'purchase' && title === 'Vendor'
+            ? 'addresses'
+            : 'items'
+        const storedItems = Array.isArray(record.data[collectionName])
+          ? record.data[collectionName].filter(
               (item): item is Record<string, unknown> =>
                 typeof item === 'object' && item !== null
             )
@@ -1223,7 +1712,98 @@ if (
             itemSelections[itemIds[index]] = String(item.item ?? '')
           }
         })
+        void (async () => {
+          const countryField = itemFields.find(
+            (field) => geoKind(field) === 'country'
+          )
+          const stateField = countryField
+            ? itemFields.find(
+                (field) =>
+                  geoKind(field) === 'state' &&
+                  geoPrefix(field) === geoPrefix(countryField)
+              )
+            : undefined
+          const pinField = countryField
+            ? itemFields.find(
+                (field) =>
+                  geoKind(field) === 'pin' &&
+                  geoPrefix(field) === geoPrefix(countryField)
+              )
+            : undefined
+          for (let index = 0; index < storedItems.length; index += 1) {
+            const item = storedItems[index]
+            if (!countryField || !stateField?.lookup) continue
+            const country = String(item[countryField.name] ?? '')
+            if (!country) continue
+            const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+              (option) =>
+                String(option.id) === country || option.label === country
+            )
+            const countryId = String(countryOption?.id ?? country)
+            const states = await getModuleFormLookups(
+              module,
+              stateField.lookup,
+              { country_id: countryId }
+            )
+            const state = String(item[stateField.name] ?? '')
+            const stateOption = states.find(
+              (option) =>
+                String(option.id) === state || option.label === state
+            )
+            let pincodes: ModuleFormLookup[] = []
+            if (pinField?.lookup && stateOption) {
+              pincodes = await getModuleFormLookups(
+                module,
+                pinField.lookup,
+                {
+                  country_id: countryId,
+                  state_name: stateOption.label
+                }
+              )
+            }
+            const rowId = itemIds[index]
+            setLookupOptions((current) => ({
+              ...current,
+              [`field:inventoryItem_${rowId}_${stateField.name}`]: states,
+              ...(pinField
+                ? {
+                    [`field:inventoryItem_${rowId}_${pinField.name}`]: pincodes
+                  }
+                : {})
+            }))
+          }
+        })()
         setInventoryItemRows(itemIds.map((id) => ({ id })))
+        if (
+          module === 'purchase' &&
+          title === 'Vendor' &&
+          secondaryItemFieldsRef.current.length > 0
+        ) {
+          const storedBankAccounts = Array.isArray(record.data.bankAccounts)
+            ? record.data.bankAccounts.filter(
+                (item): item is Record<string, unknown> =>
+                  typeof item === 'object' && item !== null
+              )
+            : []
+          const bankIds = storedBankAccounts.length
+            ? storedBankAccounts.map(() => crypto.randomUUID())
+            : [crypto.randomUUID()]
+          const bankValues: Record<string, string> = {}
+          storedBankAccounts.forEach((item, index) => {
+            secondaryItemFieldsRef.current.forEach((field) => {
+              const value = item[field.name]
+              bankValues[`secondaryInventoryItem_${bankIds[index]}_${field.name}`] =
+                value === null || value === undefined ? '' : String(value)
+            })
+          })
+          setSecondaryInventoryItemRows(bankIds.map((id) => ({ id })))
+          setPendingFormValues((current) => ({
+            ...(current ?? record.values),
+            ...itemValues,
+            ...bankValues
+          }))
+          return
+        }
         if (isIndentPage) setIndentItemSelections(itemSelections)
         setPendingFormValues({ ...record.values, ...itemValues })
       } else {
@@ -1375,6 +1955,9 @@ if (
     if (isInventoryDetailForm) {
       setInventoryItemRows([{ id: crypto.randomUUID() }])
       if (isIndentPage) setIndentItemSelections({})
+    }
+    if (secondaryItemFields.length > 0) {
+      setSecondaryInventoryItemRows([{ id: crypto.randomUUID() }])
     }
     if (isIndentPage) {
       indentConfirmedRef.current = false
@@ -1670,7 +2253,7 @@ if (
             }
 
                           // Address columns are text; keep existing stored country labels rather than numeric lookup IDs.
-              if (module === 'ar') {
+              if (module === 'ar' || module === 'purchase' || isModuleRecordForm) {
                 for (const field of fields.filter(candidate => geoKind(candidate) === 'country' && candidate.lookup)) {
                   const selected = values[field.name]
                   const option = lookupOptions[field.lookup!]?.find(item => String(item.id) === selected)
@@ -1812,6 +2395,10 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
             }
 
             if (isInventoryDetailForm) {
+              const collectionName =
+                module === 'purchase' && title === 'Vendor'
+                  ? 'addresses'
+                  : 'items'
               values.items = JSON.stringify(
                 inventoryItemRows.map((row) =>
                   Object.fromEntries(
@@ -1825,6 +2412,65 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
               inventoryItemRows.forEach((row) => {
                 itemFields.forEach((field) => {
                   delete values[`inventoryItem_${row.id}_${field.name}`]
+                })
+              })
+              if (collectionName === 'addresses') {
+                values.addresses = values.items
+                delete values.items
+              }
+              if (
+                module === 'purchase' &&
+                ['Purchase Order', 'Quotation Comparison'].includes(title) &&
+                inventoryItemRows[0]
+              ) {
+                for (const field of itemFieldsRef.current) {
+                  if (
+                    ['item', 'description', 'quantity', 'uom', 'rate', 'amount', 'totalAmount']
+                      .includes(field.name)
+                  ) {
+                    values[field.name] =
+                      formData.get(
+                        `inventoryItem_${inventoryItemRows[0].id}_${field.name}`
+                      )?.toString() ?? ''
+                  }
+                }
+                if (title === 'Quotation Comparison') {
+                  for (const fieldName of [
+                    'vendorname',
+                    'streetNumber',
+                    'streetName',
+                    'city',
+                    'state',
+                    'country',
+                    'zipcode'
+                  ]) {
+                    values[fieldName] =
+                      formData.get(
+                        `inventoryItem_${inventoryItemRows[0].id}_${fieldName}`
+                      )?.toString() ?? ''
+                  }
+                }
+              }
+            }
+
+            if (
+              module === 'purchase' &&
+              title === 'Vendor' &&
+              secondaryItemFieldsRef.current.length > 0
+            ) {
+              values.bankAccounts = JSON.stringify(
+                secondaryInventoryItemRows.map((row) =>
+                  Object.fromEntries(
+                    secondaryItemFieldsRef.current.map((field) => [
+                      field.name,
+                      formData.get(`secondaryInventoryItem_${row.id}_${field.name}`) ?? ''
+                    ])
+                  )
+                )
+              )
+              secondaryInventoryItemRows.forEach((row) => {
+                secondaryItemFieldsRef.current.forEach((field) => {
+                  delete values[`secondaryInventoryItem_${row.id}_${field.name}`]
                 })
               })
             }
@@ -2049,6 +2695,17 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
             }
           }}>
             {fields.map((field, index) => {
+              if (field.afterItems) return null
+              if (field.hidden) {
+                return (
+                  <input
+                    key={field.name}
+                    type="hidden"
+                    name={field.name}
+                    defaultValue={field.defaultValue}
+                  />
+                )
+              }
               if (!isFieldVisible(field, conditionalValues, fields, lookupOptions)) return null
 
               if (isOnEmployment && field.name === 'healthInsurance') {
@@ -2320,58 +2977,6 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       </label>
                     </div>
                   )}
-    {module === 'ar' && field.name === 'shipToAddress' && (
-                        <div className="form-check mb-3">
-                          <input
-                            className="form-check-input"
-                            type="checkbox"
-                            id="sameAsBillTo"
-                            checked={sameAsBillTo}
-                            onChange={(e) => {
-                              const checked = e.target.checked
-                              setSameAsBillTo(checked)
-
-                              if (checked) {
-                                const fieldPairs = [
-                                  ['billToAddress', 'shipToAddress'],
-                                  ['billToStreetNumber', 'shipToStreetNumber'],
-                                  ['billToStreetName', 'shipToStreetName'],
-                                  ['billToCity', 'shipToCity'],
-                                  ['billToState', 'shipToState'],
-                                  ['billToCountry', 'shipToCountry'],
-                                  ['billToPin', 'shipToPin'],
-                                  ['region', 'shipToRegion'],
-                                  ['billToPan', 'shipToPan'],
-                                  ['billToGstin', 'shipToGstin'],
-                                ]
-
-                                fieldPairs.forEach(([source, target]) => {
-                                  const sourceField =
-                                    formRef.current?.querySelector<
-                                      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-                                    >(`[name="${source}"]`)
-
-                                  const targetField =
-                                    formRef.current?.querySelector<
-                                      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-                                    >(`[name="${target}"]`)
-
-                                  if (sourceField && targetField) {
-                                    targetField.value = sourceField.value
-                                    targetField.dispatchEvent(
-                                      new Event('change', { bubbles: true })
-                                    )
-                                  }
-                                })
-                              }
-                            }}
-                          />
-                          <label className="form-check-label" htmlFor="sameAsBillTo">
-                            Same as Bill To
-                          </label>
-                        </div>
-                      )}
-
                   <div className={field.columnClass ?? 'col-md-6'}>
                     <label
                       className="form-label"
@@ -2388,73 +2993,26 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                         required={field.required ?? !isCandidateEnquiry}
                         disabled={field.readOnly}
                         defaultValue=""
+                        onMouseEnter={async (event) => {
+                          if (!field.copyOnHover) return
+                          const value = event.currentTarget.value
+                          if (!value) return
+                          try {
+                            await navigator.clipboard.writeText(value)
+                            setSuccessMessage('Copied')
+                          } catch {
+                            setError('Unable to copy PAN. Please copy it manually.')
+                          }
+                        }}
                         onChange={async (event) => {
                           const value = event.currentTarget.value
-                          const normalizeName = (name: string) =>
-  name.toLowerCase().replace(/[^a-z0-9]/g, '')
-
-const currentName = normalizeName(field.name)
-const stateField = geoField(field, 'state')
-
-if (currentName.includes('country') && stateField?.lookup) {
-  const states = await getModuleFormLookups(
-    module,
-    stateField.lookup,
-    { country_id: value }
-  )
-
- setLookupOptions((current) => ({
-  ...current,
-  [`field:${stateField.name}`]: states,
-  ...(pinField?.lookup
-    ? { [`field:${pinField.name}`]: [] }
-    : {})
-}))
-
-  if (stateField) {
-    const input = formRef.current?.querySelector<HTMLSelectElement>(
-      `[name="${stateField.name}"]`
-    )
-    if (input) input.value = ''
-  }
-  const pinField = geoField(field, 'pin')
-  if (pinField) {
-    const input = formRef.current?.querySelector<HTMLSelectElement>(
-      `[name="${pinField.name}"]`
-    )
-    if (input) input.value = ''
-  }
-}
-const kind = geoKind(field)
-const countryField = kind === 'country' ? field : geoField(field, 'country')
-const pinField = geoField(field, 'pin')
-if (currentName.includes('state') && pinField?.lookup) {
-  const countryValue = countryField
-    ? formRef.current?.querySelector<HTMLSelectElement>(
-        `[name="${countryField.name}"]`
-      )?.value
-    : ''
-  
-  const pincodes = await getModuleFormLookups(
-    module,
-    pinField.lookup,
-    {
-      country_id: countryValue,
-      state_name: value
-    }
-  )
-
-  setLookupOptions((current) => ({
-    ...current,
-    [`field:${pinField.name}`]: pincodes
-  }))
-
-  const input = formRef.current?.querySelector<HTMLSelectElement>(
-    `[name="${pinField.name}"]`
-  )
-  if (input) input.value = ''
-}
-                          
+                          const kind = geoKind(field)
+                          const countryField =
+                            kind === 'country'
+                              ? field
+                              : geoField(field, 'country')
+                          const stateField = geoField(field, 'state')
+                          const pinField = geoField(field, 'pin')
                           if (kind === 'country' && stateField) {
                             const requestKey = field.name
                             geoRequests.current[requestKey] = (geoRequests.current[requestKey] ?? 0) + 1
@@ -2470,7 +3028,60 @@ if (currentName.includes('state') && pinField?.lookup) {
                             if (formInput(pinField.name)) formInput(pinField.name)!.value = ''
                             setLookupOptions(current => ({ ...current, [`field:${pinField.name}`]: [] }))
                             const countryValue = String(formInput(countryField.name)?.value ?? '')
-                            if (countryValue) await loadGeo(countryField, countryValue, value, value)
+                            if (countryValue) {
+                              await loadGeo(countryField, countryValue, value, '')
+                            }
+                          }
+                          if (
+                            module === 'purchase' &&
+                            field.name === 'vendorname'
+                          ) {
+                            await fillPurchaseVendor(value)
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Advance Requisition' &&
+                            field.name === 'purchaseOrderNumber'
+                          ) {
+                            await fillPurchaseOrder(value)
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Purchase Order' &&
+                            field.name === 'indentNumber'
+                          ) {
+                            const indent = await getModuleFormRecord(
+                              'inventory',
+                              'indents',
+                              value
+                            )
+                            const dateInput = formInput('indentDate')
+                            if (dateInput) {
+                              const indentDate = indent.payload.indentDate
+                              dateInput.value =
+                                typeof indentDate === 'string'
+                                  ? indentDate.slice(0, 10)
+                                  : String(indentDate ?? '')
+                            }
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Purchase Order' &&
+                            field.name === 'quotationNumber'
+                          ) {
+                            const quotation = (
+                              await getPurchaseRecords('quotation-comparisons')
+                            ).find(
+                              (record) => String(record.id) === value
+                            )
+                            const dateInput = formInput('quotationDate')
+                            if (dateInput && quotation) {
+                              const quotationDate = quotation.payload.quotationDate
+                              dateInput.value =
+                                typeof quotationDate === 'string'
+                                  ? quotationDate.slice(0, 10)
+                                  : String(quotationDate ?? '')
+                            }
                           }
                           if (module === 'ar' && (title === 'Invoice' || title === 'Proforma Invoice')) {
                             if (field.name === 'consignee' || field.name === 'buyer') {
@@ -2600,7 +3211,57 @@ if (currentName.includes('state') && pinField?.lookup) {
                         required={field.required ?? !isCandidateEnquiry}
                           readOnly={field.readOnly || (module === 'gl' && (title === 'Create HSN' || title === 'Create SAC') && field.name === 'igstRate')}
                           defaultValue={field.defaultValue}
-                        onChange={(e) => {
+                        onMouseEnter={async (event) => {
+                          if (!field.copyOnHover) return
+                          const value = event.currentTarget.value
+                          if (!value) return
+                          try {
+                            await navigator.clipboard.writeText(value)
+                            setSuccessMessage('Copied')
+                          } catch {
+                            setError('Unable to copy PAN. Please copy it manually.')
+                          }
+                        }}
+                        onChange={async (e) => {
+  if (
+    module === 'purchase' &&
+    title === 'Quotation Comparison' &&
+    field.name === 'quotationDocument'
+  ) {
+    const file = e.currentTarget.files?.[0]
+    if (file) {
+      try {
+        let text = ''
+        if (/\.(jpg|jpeg|png)$/i.test(file.name)) {
+          const worker = await createWorker('eng')
+          const result = await worker.recognize(file)
+          text = result.data.text
+          await worker.terminate()
+        } else {
+          text = await extractQuotationDocument(file)
+        }
+        const extracted = quotationExtractValues(text)
+        for (const name of Object.keys(extracted)) {
+          const value = extracted[name]
+          if (!value) continue
+          const input = formInput(name)
+          if (input) input.value = value
+          const row = inventoryItemRows[0]
+          if (row) {
+            const itemInput = getInputForRow(row.id, name)
+            if (itemInput) itemInput.value = value
+          }
+        }
+        setSuccessMessage('Document read. Review extracted values before saving.')
+      } catch (error) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : 'Quotation document could not be read.'
+        )
+      }
+    }
+  }
   const normalizedFieldName = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
 
   if (
@@ -2636,7 +3297,7 @@ if (currentName.includes('state') && pinField?.lookup) {
   <Fragment>
     <div className="col-12 mt-2">
       <h2 className="h5 border-bottom pb-2 mb-0">
-        Item Details
+        {itemSectionTitle}
       </h2>
     </div>
 
@@ -2688,7 +3349,7 @@ if (currentName.includes('state') && pinField?.lookup) {
         </div>
 
         {itemFields.map((field) =>
-          renderDynamicField(field, row.id, 'inventoryItem')
+          renderDynamicField(field, row.id, 'inventoryItem', rowIndex)
         )}
       </Fragment>
     ))}
@@ -2710,11 +3371,94 @@ if (currentName.includes('state') && pinField?.lookup) {
           ])
         }
       >
-        + Add Item
+        {itemAddLabel}
       </button>
     </div>
   </Fragment>
 )}
+            {fields.filter((field) => field.afterItems).map((field, index) => (
+              <div className={field.columnClass ?? 'col-md-6'} key={`after-items-${field.name}-${index}`}>
+                <label className="form-label" htmlFor={`${fieldIdPrefix}-${field.name}-after-items`}>
+                  {field.label}
+                </label>
+                {field.type === 'select' ? (
+                  <select
+                    className="form-select"
+                    id={`${fieldIdPrefix}-${field.name}-after-items`}
+                    name={field.name}
+                    required={field.required ?? !isCandidateEnquiry}
+                    defaultValue=""
+                  >
+                    <option value="" disabled>
+                      Select {field.label.toLowerCase()}
+                    </option>
+                    {field.options?.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="form-control"
+                    id={`${fieldIdPrefix}-${field.name}-after-items`}
+                    name={field.name}
+                    type={field.type ?? 'text'}
+                    required={field.required ?? !isCandidateEnquiry}
+                    readOnly={field.readOnly}
+                    defaultValue={field.defaultValue}
+                  />
+                )}
+              </div>
+            ))}
+            {secondaryItemFields.length > 0 && (
+              <Fragment>
+                <div className="col-12 mt-2">
+                  <h2 className="h5 border-bottom pb-2 mb-0">
+                    {secondaryItemSectionTitle}
+                  </h2>
+                </div>
+                {secondaryInventoryItemRows.map((row, rowIndex) => (
+                  <Fragment key={row.id}>
+                    <div className="col-12">
+                      <div className="d-flex justify-content-between align-items-center">
+                        <strong>{secondaryItemSectionTitle} {rowIndex + 1}</strong>
+                        {secondaryInventoryItemRows.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger btn-sm"
+                            onClick={() =>
+                              setSecondaryInventoryItemRows((current) =>
+                                current.filter((item) => item.id !== row.id)
+                              )
+                            }
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {secondaryItemFields.map((field) =>
+                      renderDynamicField(field, row.id, 'secondaryInventoryItem')
+                    )}
+                  </Fragment>
+                ))}
+                <div className="col-12">
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary"
+                    onClick={() =>
+                      setSecondaryInventoryItemRows((current) => [
+                        ...current,
+                        { id: crypto.randomUUID() }
+                      ])
+                    }
+                  >
+                    {secondaryItemAddLabel}
+                  </button>
+                </div>
+              </Fragment>
+            )}
             <div className="col-12">
               <button className="btn btn-primary" type="submit" disabled={isSaving}>
                 {isSaving
@@ -2845,15 +3589,17 @@ if (currentName.includes('state') && pinField?.lookup) {
 
           <div className="table-responsive">
               <table className="table table-striped align-middle">
-                <thead><tr>{fields.map((field, index) => <th key={`${field.name}-${index}`} scope="col">{field.label}</th>)}{isInventoryDetailForm && <th scope="col">Item Details</th>}{canEditRecords && <th scope="col">Actions</th>}</tr></thead>
+                <thead><tr>{fields.filter((field) => !field.hidden).map((field, index) => <th key={`${field.name}-${index}`} scope="col">{field.label}</th>)}{isInventoryDetailForm && <th scope="col">{itemSectionTitle}</th>}{secondaryItemFields.length > 0 && <th scope="col">{secondaryItemSectionTitle}</th>}{canEditRecords && <th scope="col">Actions</th>}</tr></thead>
                 <tbody>
                   {records.length === 0 ? (
-                      <tr><td className="text-center text-muted py-4" colSpan={fields.length + (isInventoryDetailForm ? 1 : 0) + (canEditRecords ? 1 : 0)}>{isLoadingRecords ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
+                      <tr><td className="text-center text-muted py-4" colSpan={fields.filter((field) => !field.hidden).length + (isInventoryDetailForm ? 1 : 0) + (secondaryItemFields.length > 0 ? 1 : 0) + (canEditRecords ? 1 : 0)}>{isLoadingRecords ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
                   ) : records.map((record) => (
                     <tr key={record.id}>
-                      {fields.map((field, index) => (
+                      {fields.filter((field) => !field.hidden).map((field, index) => (
                         <td key={`${field.name}-${index}`}>
-                          {field.lookup
+                          {field.image && record.values[field.name]
+                            ? <img src={record.values[field.name]} alt={field.label} style={{ maxHeight: 32 }} />
+                            : field.lookup
                             ? lookupOptions[field.lookup]?.find(
                                 (option) => String(option.id) === record.values[field.name]
                               )?.label ?? record.values[field.name] ?? ''
@@ -2862,15 +3608,34 @@ if (currentName.includes('state') && pinField?.lookup) {
                       ))}
                       {isInventoryDetailForm && (
                         <td>
-                          {Array.isArray(record.data?.items)
-                            ? record.data.items.map((item, itemIndex) => {
+                          {record.data &&
+                            Array.isArray(
+                            record.data[
+                              module === 'purchase' && title === 'Vendor'
+                                ? 'addresses'
+                                : 'items'
+                            ]
+                          )
+                            ? (record.data[
+                                module === 'purchase' && title === 'Vendor'
+                                  ? 'addresses'
+                                  : 'items'
+                              ] as Record<string, unknown>[]).map((item, itemIndex) => {
                                 if (typeof item !== 'object' || item === null) return null
                                 const detail = item as Record<string, unknown>
                                 const itemLabel = itemFields.find((field) => field.name === 'item')?.lookup
                                   ? lookupOptions[itemFields.find((field) => field.name === 'item')?.lookup ?? '']?.find(
                                       (option) => String(option.id) === String(detail.item)
                                     )?.label ?? detail.item
-                                  : detail.item
+                                  : detail.item ??
+                                    [
+                                      detail.streetNumber,
+                                      detail.streetName,
+                                      detail.city,
+                                      detail.state,
+                                      detail.country,
+                                      detail.zipcode
+                                    ].filter(Boolean).join(', ')
                                 return (
                                   <div key={`${record.id}-${itemIndex}`}>
                                     {String(itemLabel ?? '')}
@@ -2878,7 +3643,25 @@ if (currentName.includes('state') && pinField?.lookup) {
                                   </div>
                                 )
                               })
-                            : record.values.items ?? ''}
+                            : record.values[
+                                module === 'purchase' && title === 'Vendor'
+                                  ? 'addresses'
+                                  : 'items'
+                              ] ?? ''}
+                        </td>
+                      )}
+                      {secondaryItemFields.length > 0 && (
+                        <td>
+                          {Array.isArray(record.data?.bankAccounts)
+                            ? (record.data.bankAccounts as Record<string, unknown>[]).map(
+                                (bank, bankIndex) => (
+                                  <div key={`${record.id}-bank-${bankIndex}`}>
+                                    {String(bank.bankName ?? '')}
+                                    {bank.accountNumber ? ` - ${String(bank.accountNumber)}` : ''}
+                                  </div>
+                                )
+                              )
+                            : record.values.bankAccounts ?? ''}
                         </td>
                       )}
                       {canEditRecords && (

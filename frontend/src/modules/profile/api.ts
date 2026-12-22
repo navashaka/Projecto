@@ -54,10 +54,23 @@ export const getProfiles = () =>
       .then((response) => response.data)
   )
 
-export const getProfileLookups = (lookup: string) =>
+export const getProfileLookups = (
+  lookup: string,
+  params?: { country_name?: string; state_name?: string }
+) =>
   request(() =>
     profileApi.get<ProfileLookupOption[]>(
-      `/api/v1/profile/lookups/${encodeURIComponent(lookup)}`
+      `/api/v1/profile/lookups/${encodeURIComponent(lookup)}`,
+      {
+        params: {
+          ...(params?.country_name
+            ? { country_name: params.country_name }
+            : {}),
+          ...(params?.state_name
+            ? { state_name: params.state_name }
+            : {})
+        }
+      }
     ).then((response) => response.data)
   )
 

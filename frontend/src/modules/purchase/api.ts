@@ -98,3 +98,18 @@ export const deletePurchaseRecord = (
       `${resourcePath(formType)}/${encodeURIComponent(recordId)}`
     )
   )
+
+export const extractQuotationDocument = (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return withPurchaseError(() =>
+      purchaseApi
+        .post<{ text: string }>(
+          '/api/v1/purchases/quotation-comparisons/extract',
+          formData,
+          { headers: { 'Content-Type': 'multipart/form-data' } }
+        )
+        .then((response) => response.data.text)
+    )
+}
+

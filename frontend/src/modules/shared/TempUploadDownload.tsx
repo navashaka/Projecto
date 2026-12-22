@@ -360,6 +360,12 @@ const validateImportRow = async (
     return
   }
 
+  if (module === 'ar' && form.id === 'invoice') {
+    const items = jsonObjectArray(row, 'items')
+    if (!items.length) throw new Error('items must contain at least one item.')
+    return
+  }
+
   if (module === 'gl' && form.id === 'cheque-range') {
     if (row.chequeImage?.trim()) {
       throw new Error(
@@ -787,6 +793,17 @@ const prepareRow = async (
     const formType = purchaseFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
     return { operation: 'purchase-form', resource: formType, payload: row }
+  }
+
+  if (module === 'ar' && form.id === 'invoice') {
+    const items = jsonObjectArray(row, 'items')
+    if (!items.length) throw new Error('items must contain at least one item.')
+    return {
+      operation: 'module-form',
+      module: 'ar',
+      resource: 'invoices',
+      payload: { ...row, items }
+    }
   }
 
   if (module === 'bank') {

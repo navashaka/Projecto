@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { ModuleId } from './types'
+import { getProfiles } from './profile/api'
 
 const configuredApiUrl = import.meta.env.VITE_API_URL
   ?? import.meta.env.VITE_API_BASE_URL
@@ -476,8 +477,33 @@ export const getModuleFormLookups = (
     country_id?: number | string
     state_name?: string
   }
-) =>
-  request(() =>
+) => {
+  if (
+    module === 'purchase' &&
+    ['name&address', 'address'].includes(resource)
+  ) {
+    return request(async () => {
+      const profiles = await getProfiles()
+      return profiles.map((profile) => {
+        const address = [
+          profile.streetNameRoadNo,
+          profile.areaColony,
+          profile.city,
+          profile.state,
+          profile.pinCode,
+          profile.country
+        ].filter(Boolean).join(', ')
+        return {
+          id: profile.id,
+          label:
+            resource === 'name&address'
+              ? `${String(profile.nameOfOrganization ?? '')} - ${address}`
+              : address
+        }
+      })
+    })
+  }
+  return request(() =>
     moduleFormsApi.get<ModuleFormLookup[]>(
       `/api/v1/module-forms/${encodeURIComponent(module)}/lookups/${encodeURIComponent(resource)}`,
       {
@@ -492,6 +518,7 @@ export const getModuleFormLookups = (
       }
     ).then((response) => response.data)
   )
+}
 
 export const uploadModuleFormFile = (
   module: ModuleId,

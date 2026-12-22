@@ -20,3 +20,8 @@ class UserRead(BaseModel):
     email: str
     name: str
     role: UserRole
+    employee_id: int | None = None
+    employee_code: str | None = None
+    employee_name: str | None = None
+    designation: str | None = None
+    signature: str | None = None

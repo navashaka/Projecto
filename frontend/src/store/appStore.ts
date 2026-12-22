@@ -16,6 +16,11 @@ export type UserSession = {
   email: string
   name: string
   role: UserRole
+  employee_id?: number
+  employee_code?: string
+  employee_name?: string
+  designation?: string
+  signature?: string
 }
 
 type AppState = {

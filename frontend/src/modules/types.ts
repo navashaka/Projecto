@@ -19,7 +19,11 @@ export type ModulePageField = {
   required?: boolean
   uppercase?: boolean
   readOnly?: boolean
+  copyOnHover?: boolean
   defaultValue?: string
+  hidden?: boolean
+  image?: boolean
+  afterItems?: boolean
   columnClass?: string
   visibleWhen?: Array<{
     field: string

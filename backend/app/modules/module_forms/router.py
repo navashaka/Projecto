@@ -317,6 +317,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "amount": "value",
                 "gstrate": "gst_rate",
             }),
+            auto_number=("proforma_invoice_no", "PRO-"),
         ),
         "invoices": FormConfig(
             table="ar_invoices",
@@ -352,6 +353,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "hsn": "hsn",
                 "uom": "uom",
                 "amount": "value",
+                "generateEwayBill": "generate_ewaybill",
             },
             lookups={
                 "buyer": ("ar_customers", "customer_name"),
@@ -369,7 +371,10 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "uom": "uom",
                 "amount": "value",
                 "gstrate": "gst_rate",
+                "gst": "tax",
+                "totalAmount": "total_amount",
             }),
+            auto_number=("invoice_no", "INV-"),
         ),
         "tax-invoices": FormConfig(
             table="ar_tax_invoices",
@@ -552,6 +557,7 @@ LOOKUP_TABLES = {
     "groups": ("gl_groups", "id", "name"),
     "accounts": ("gl_accounts", "id", "name"),
     "tax-types": ("gl_tax_types", "id", "name"),
+    "cost-elements": ("gl_cost_elements", "id", "name"),
     "bank-accounts": ("gl_bank_accounts", "id", "account_number"),
     "stock-items": ("inventory_stock_items", "id", "name"),
     "stock-groups": ("inventory_stock_groups", "id", "name"),
@@ -560,6 +566,11 @@ LOOKUP_TABLES = {
     "hsn-masters": ("gl_hsn_master", "id", "hsn_code"),
     "sac-masters": ("gl_sac_master", "id", "sac_code"),
     "quotations": ("ar_quotations", "id", "quotation_no"),
+    "quotation-comparisons": (
+        "purchase_quotation_comparison",
+        "id",
+        "comparison_no",
+    ),
     "proforma-invoices": ("ar_proforma_invoices", "id", "proforma_invoice_no"),
     "indents": ("inventory_indents", "id", "indent_no"),
     "vendors": ("purchase_vendor_creation", "id", "vendor_name"),
@@ -571,6 +582,8 @@ LOOKUP_TABLES = {
 LOOKUP_MODULES = {
     "inventory": {
         "stock-items",
+        "units",
+        "cost-elements",
         "stock-groups",
         "units",
         "gate-entries",
@@ -598,9 +611,24 @@ LOOKUP_MODULES = {
         "customers",
         "quotations",
         "proforma-invoices",
+        "stock-items",
         "countries",
         "states",
         "pincodes",
+    },
+    "purchase": {
+        "countries",
+        "states",
+        "pincodes",
+        "vendors",
+        "purchase-orders",
+        "quotation-comparisons",
+        "indents",
+        "stock-items",
+        "units",
+        "cost-elements",
+        "stock-item-descriptions",
+        "gst-rates",
     },
     "gl": {
         "groups",
@@ -1219,29 +1247,42 @@ def _calculate_inventory_totals(
     child_name, foreign_key, _ = config.children
     child_table = _table(child_name, db.get_bind())
     parent_table = _table(config.table, db.get_bind())
-    if "amount" not in child_table.c:
+    amount_column = (
+        "amount"
+        if "amount" in child_table.c
+        else "value" if "value" in child_table.c else None
+    )
+    if amount_column is None:
         return
 
     rows = db.execute(
         select(child_table).where(child_table.c[foreign_key] == record_id)
     ).mappings().all()
     total = sum(
-        (Decimal(str(row["amount"] or 0)) for row in rows),
+        (Decimal(str(row[amount_column] or 0)) for row in rows),
         Decimal("0"),
     ).quantize(Decimal("0.01"))
     values: dict[str, Any] = {}
     if "total" in parent_table.c:
         values["total"] = total
     if "gst" in parent_table.c:
-        gst = sum(
-            (
-                Decimal(str(row["amount"] or 0))
-                * Decimal(str(row["gst"] or 0))
-                / Decimal("100")
-                for row in rows
-            ),
-            Decimal("0"),
-        ).quantize(Decimal("0.01"))
+        gst_values = []
+        for row in rows:
+            if "tax" in child_table.c:
+                gst_values.append(Decimal(str(row["tax"] or 0)))
+            elif "gst" in child_table.c:
+                gst_values.append(
+                    Decimal(str(row[amount_column] or 0))
+                    * Decimal(str(row["gst"] or 0))
+                    / Decimal("100")
+                )
+            elif "gst_rate" in child_table.c:
+                gst_values.append(
+                    Decimal(str(row[amount_column] or 0))
+                    * Decimal(str(row["gst_rate"] or 0))
+                    / Decimal("100")
+                )
+        gst = sum(gst_values, Decimal("0")).quantize(Decimal("0.01"))
         values["gst"] = gst
         values["grand_total"] = (total + gst).quantize(Decimal("0.01"))
     if values:
@@ -1691,17 +1732,31 @@ def create_form_record_in_session(
     _apply_inventory_workflow(resource, values, table, creating=True)
     if config.auto_number:
         number_column, prefix = config.auto_number
-        values.pop(number_column, None)
-        if db.get_bind().dialect.name == "postgresql":
-            next_id = int(
-                db.execute(
-                    select(func.nextval(text(f"{config.table}_id_seq")))
-                ).scalar_one()
-            )
-        else:
-            next_id = int(db.execute(select(func.max(table.c.id))).scalar_one() or 0) + 1
-        values["id"] = next_id
-        values[number_column] = f"{prefix}{next_id:06d}"
+        manual_number = values.get(number_column)
+        if resource not in ("quotations", "proforma-invoices", "invoices") or manual_number in (None, ""):
+            values.pop(number_column, None)
+            if db.get_bind().dialect.name == "postgresql":
+                sequence = (
+                    "ar_quotation_no_seq"
+                    if resource == "quotations"
+                    else (
+                        "ar_proforma_invoices_id_seq"
+                        if resource == "proforma-invoices"
+                        else (
+                            "ar_invoices_id_seq"
+                            if resource == "invoices"
+                            else f"{config.table}_id_seq"
+                        )
+                    )
+                )
+                next_id = int(
+                    db.execute(text(f"SELECT nextval('{sequence}')")).scalar_one()
+                )
+            else:
+                next_id = int(db.execute(select(func.max(table.c.id))).scalar_one() or 0) + 1
+            if resource not in ("quotations", "proforma-invoices", "invoices"):
+                values["id"] = next_id
+            values[number_column] = f"{prefix}{next_id:06d}"
     if resource in ("fixed-assets", "tax-applicability"):
         account_id = payload.get("accountId")
         if account_id in (None, ""):

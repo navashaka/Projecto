@@ -49,34 +49,59 @@ def get_profiles(db: Session = Depends(get_db)):
 @router.get("/lookups/{lookup_type}", response_model=list[dict[str, str]])
 def get_profile_lookups(
     lookup_type: str,
+    country_name: str | None = None,
+    state_name: str | None = None,
     db: Session = Depends(get_db),
 ):
-    queries = {
-        "states": text(
-            "SELECT DISTINCT state_name AS value "
-            "FROM pincodes "
-            "WHERE state_name IS NOT NULL AND BTRIM(state_name) <> '' "
-            "ORDER BY value"
-        ),
-        "pincodes": text(
-            "SELECT DISTINCT CAST(pincode AS TEXT) AS value "
-            "FROM pincodes "
-            "WHERE pincode IS NOT NULL "
-            "ORDER BY value"
-        ),
-    }
-
     if lookup_type == "countries":
-        return [{"value": "India", "label": "India"}]
+        rows = database_call(
+            lambda: db.execute(
+                text(
+                    "SELECT country AS value FROM countries "
+                    "WHERE country IS NOT NULL AND BTRIM(country) <> '' "
+                    "ORDER BY value"
+                )
+            ).scalars().all()
+        )
+        return [{"value": value, "label": value} for value in rows]
 
-    query = queries.get(lookup_type)
-    if query is None:
+    if lookup_type == "states":
+        if not country_name:
+            return []
+        query = text(
+            "SELECT DISTINCT state_name AS value FROM pincodes "
+            "WHERE country_id = (SELECT id FROM countries WHERE country = :country_name) "
+            "AND state_name IS NOT NULL AND BTRIM(state_name) <> '' "
+            "ORDER BY value"
+        )
+        params = {"country_name": country_name}
+    elif lookup_type == "pincodes":
+        if not state_name:
+            return []
+        if country_name:
+            query = text(
+                "SELECT DISTINCT CAST(pincode AS TEXT) AS value FROM pincodes "
+                "WHERE state_name = :state_name "
+                "AND country_id = (SELECT id FROM countries WHERE country = :country_name) "
+                "AND pincode IS NOT NULL ORDER BY value"
+            )
+            params = {"state_name": state_name, "country_name": country_name}
+        else:
+            query = text(
+                "SELECT DISTINCT CAST(pincode AS TEXT) AS value FROM pincodes "
+                "WHERE state_name = :state_name "
+                "AND pincode IS NOT NULL ORDER BY value"
+            )
+            params = {"state_name": state_name}
+    else:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile lookup not found",
         )
 
-    values = database_call(lambda: db.execute(query).scalars().all())
+    values = database_call(
+        lambda: db.execute(query, params).scalars().all()
+    )
     return [{"value": value, "label": value} for value in values]
 
 

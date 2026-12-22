@@ -3,7 +3,10 @@
 from collections.abc import Callable
 from typing import TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, File, status
+from io import BytesIO
+from openpyxl import load_workbook
+from pypdf import PdfReader
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -17,6 +20,42 @@ from app.services.purchase_service import (
 
 Result = TypeVar("Result")
 router = APIRouter(prefix="/purchases", tags=["purchases"])
+
+
+@router.post("/quotation-comparisons/extract")
+def extract_quotation_document(file: UploadFile = File(...)) -> dict[str, str]:
+    name = (file.filename or "").lower()
+    try:
+        content = file.file.read()
+        if name.endswith(".pdf"):
+            text = "\n".join(
+                page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages
+            )
+        elif name.endswith((".xlsx", ".xlsm", ".xls")):
+            workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+            text = "\n".join(
+                " ".join("" if value is None else str(value) for value in row)
+                for sheet in workbook.worksheets
+                for row in sheet.iter_rows(values_only=True)
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Unsupported quotation document. Upload PDF or Excel.",
+            )
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Quotation document could not be read.",
+        ) from error
+    if not text.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Quotation document contains no readable text.",
+        )
+    return {"text": text}
 
 
 def _database_call(operation: Callable[[], Result]) -> Result:

@@ -105,7 +105,10 @@ def module_form_column_type(name: str):
         return Time()
     if any(term in name for term in ("applicable", "enabled", "required", "reconciled", "is_active")):
         return Boolean()
-    if any(term in name for term in ("amount", "rate", "quantity", "qty", "total", "balance", "limit", "gst")):
+    if name == "value" or any(
+        term in name
+        for term in ("amount", "rate", "quantity", "qty", "total", "balance", "limit", "gst", "tax")
+    ):
         return Numeric(15, 2)
     return String(255)
 
@@ -354,6 +357,10 @@ def module_forms_client_and_session() -> Iterator[
             "purchase_order": {
                 "purchase_order_no",
                 "purchase_order_date",
+            },
+            "ar_invoices": {
+                "gst",
+                "grand_total",
             },
         }
         for table_name, column_names in inventory_columns.items():
@@ -756,6 +763,93 @@ def test_indent_confirmation_generates_number_and_server_timestamp(
         assert before <= saved["indent_date"] <= after
 
 
+def test_quotation_number_is_generated_when_blank_and_editable(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    base_payload = {
+        "quotationDate": "2026-12-22",
+        "customer": "1",
+        "items": [{"item": "1", "quantity": "2", "rate": "100", "amount": "200"}],
+    }
+
+    generated = client.post(
+        "/api/v1/module-forms/ar/quotations",
+        json={"payload": {"quotationNumber": "", **base_payload}},
+    )
+    manual = client.post(
+        "/api/v1/module-forms/ar/quotations",
+        json={
+            "payload": {
+                "quotationNumber": "QT-MANUAL",
+                **base_payload,
+            }
+        },
+    )
+
+    assert generated.status_code == 201, generated.text
+    assert generated.json()["payload"]["quotationNumber"].startswith("QUO-")
+    assert manual.status_code == 201, manual.text
+    assert manual.json()["payload"]["quotationNumber"] == "QT-MANUAL"
+
+
+def test_proforma_number_is_generated_without_oc_number(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    response = client.post(
+        "/api/v1/module-forms/ar/proforma-invoices",
+        json={
+            "payload": {
+                "proformaNumber": "",
+                "issueDate": "2026-12-22",
+                "invoiceType": "Goods",
+            }
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["payload"]["proformaNumber"].startswith("PRO-")
+    assert "ocNumber" not in response.json()["payload"]
+
+
+def test_invoice_number_is_generated_and_items_persist(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    response = client.post(
+        "/api/v1/module-forms/ar/invoices",
+        json={
+            "payload": {
+                "invoiceNumber": "",
+                "invoiceDate": "2026-12-22",
+                "invoiceType": "Goods",
+                "items": [{
+                    "serialNumber": "1",
+                    "item": "1",
+                    "description": "Test item",
+                    "hsn": "HSN-1",
+                    "quantity": "2",
+                    "rate": "100",
+                    "uom": "Nos",
+                    "amount": "200",
+                    "gstrate": "18",
+                    "gst": "36",
+                    "totalAmount": "236",
+                }],
+            }
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    payload = response.json()["payload"]
+    assert payload["invoiceNumber"].startswith("INV-")
+    assert float(payload["items"][0]["amount"]) == 200.0
+    assert payload["amountDue"] == 200.0
+    assert float(payload["gst"]) == 36.0
+    assert float(payload["grandTotal"]) == 236.0
+
+
 def test_each_hr_template_persists_through_bulk_upload(client_and_session) -> None:
     client, sessions = client_and_session
     rows = [
@@ -884,6 +978,89 @@ def test_purchase_list_api_loads_each_resource(client_and_session) -> None:
             }]
         else:
             assert records == []
+
+
+def test_purchase_order_blank_gst_rate_defaults_to_18(client_and_session) -> None:
+    client, sessions = client_and_session
+    payload = {
+        "orderNumber": "",
+        "orderDate": "2026-12-22",
+        "indentNumber": "IND-1",
+        "indentDate": "2026-12-21",
+        "quotationNumber": "QUO-1",
+        "quotationDate": "2026-12-21",
+        "vendorname": "Test Vendor",
+        "streetNumber": "1",
+        "streetName": "Main Road",
+        "city": "Hyderabad",
+        "state": "Telangana",
+        "country": "India",
+        "zipcode": "500001",
+        "bankName": "Test Bank",
+        "accountNumber": "123456",
+        "ifscCode": "TEST0001",
+        "item": "Item A",
+        "description": "Test item",
+        "quantity": "2",
+        "uom": "EA",
+        "rate": "10",
+        "amount": "20",
+        "totalAmount": "23.60",
+        "Deliveryterms": "Standard",
+        "Paymentterms": "Net 30",
+        "defaultTerms&Conditions": "None",
+        "additionalTerms&Conditions": "None",
+        "createdBy": "",
+        "checkedBy": "",
+        "approvedBy": "",
+        "items": '[{"item":"Item A","description":"Test item","quantity":"2","uom":"EA","rate":"10","gstRate":"","amount":"20","tax":"","totalAmount":"23.60"}]',
+    }
+
+    response = client.post("/api/v1/purchases/orders", json={"payload": payload})
+
+    assert response.status_code == 201, response.text
+    with sessions() as db:
+        order = db.scalar(select(PurchaseOrder))
+        assert order is not None
+        assert float(order.tax_amount) == 3.6
+        assert order.items[0]["gstRate"] == 18.0
+
+
+def test_advance_requisition_without_bank_details_field_persists(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    payload = {
+        "vendorname": "Test Vendor",
+        "streetNumber": "1",
+        "streetName": "Main Road",
+        "city": "Hyderabad",
+        "state": "Telangana",
+        "country": "India",
+        "zipcode": "500001",
+        "bankName": "Test Bank",
+        "accountNumber": "123456",
+        "ifscCode": "TEST0001",
+        "purchaseOrderNumber": "PO-ADV-1",
+        "purchaseOrderDate": "2026-12-22",
+        "PurchaseOrderValueBeforeGST": "100",
+        "purchaseOrderValueAfterGST": "118",
+        "advanceRequestedAmount": "10",
+        "createdBy": "Tester",
+        "checkedBy": "Tester",
+        "approvedBy": "Tester",
+    }
+
+    response = client.post(
+        "/api/v1/purchases/advance-requisitions",
+        json={"payload": payload},
+    )
+
+    assert response.status_code == 201, response.text
+    with sessions() as db:
+        record = db.scalar(select(PurchaseAdvanceRequisition))
+        assert record is not None
+        assert record.vendor_bank_details["bankName"] == "Test Bank"
 
 
 def test_each_purchase_template_persists_through_bulk_upload(client_and_session) -> None:

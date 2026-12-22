@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.schemas.auth import LoginRequest, UserRead
-from app.services.auth_service import authenticate_user
+from app.services.auth_service import authenticate_user, get_employee_profile
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -24,4 +24,5 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> UserRead:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email, name, password, or role does not match a registered account",
         )
-    return UserRead.model_validate(user)
+    profile = get_employee_profile(db, user)
+    return UserRead.model_validate({**user.__dict__, **profile})

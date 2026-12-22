@@ -84,6 +84,12 @@ class BankPayment(Base):
         nullable=True,
     )
     bank_name = Column(String(150), nullable=False)
+    advance_requisition_id = Column(
+        BigInteger,
+        ForeignKey("purchase_advance_requisition.id", onupdate="NO ACTION", ondelete="CASCADE"),
+        nullable=True,
+        unique=True,
+    )
     payment_voucher_date = Column(Date, nullable=False)
     bank_date = Column(Date, nullable=True)
     total_bank_amount = Column(Numeric(15, 2), nullable=True, server_default=text("0"))

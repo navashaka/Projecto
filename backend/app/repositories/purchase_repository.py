@@ -54,9 +54,17 @@ class PurchaseRepository:
             raise
 
     @staticmethod
-    def update(db: Session, record: PurchaseModel) -> PurchaseModel:
+    def update(
+        db: Session,
+        record: PurchaseModel,
+        *,
+        commit: bool = True,
+    ) -> PurchaseModel:
         try:
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
             db.refresh(record)
             return record
         except Exception:

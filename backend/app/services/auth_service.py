@@ -5,6 +5,7 @@ import hmac
 import secrets
 
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from app.models.user import User
 from app.schemas.auth import UserRole
@@ -95,3 +96,32 @@ def authenticate_user(
     if not password_matches or not identity_matches:
         return None
     return user
+
+
+def get_employee_profile(db: Session, user: User) -> dict[str, str | int | None]:
+    if user.role != "employee":
+        return {}
+    row = db.execute(
+        text(
+            """
+            SELECT candidate.id AS employee_id,
+                   COALESCE(employment.employee_code, CAST(candidate.id AS VARCHAR)) AS employee_code,
+                   candidate.candidate_name AS employee_name,
+                   employment.designation,
+                   employment.employee_signature AS signature
+            FROM hr_candidate_enquiry AS candidate
+            LEFT JOIN LATERAL (
+                SELECT employee_code, designation, employee_signature
+                FROM hr_on_employment
+                WHERE employee_refno_id = candidate.id
+                ORDER BY id DESC LIMIT 1
+            ) AS employment ON TRUE
+            WHERE LOWER(candidate.personal_email) = :email
+               OR LOWER(candidate.candidate_name) = :name
+            ORDER BY CASE WHEN LOWER(candidate.personal_email) = :email THEN 0 ELSE 1 END
+            LIMIT 1
+            """
+        ),
+        {"email": user.email.casefold(), "name": user.name.casefold()},
+    ).mappings().first()
+    return dict(row) if row is not None else {}

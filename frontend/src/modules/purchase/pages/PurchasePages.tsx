@@ -1,115 +1,139 @@
 import ModuleDataPage from '../../shared/ModuleDataPage'
+import { useAppStore } from '../../../store'
+
+const quotationDateDefault = (() => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+})()
+const purchaseDateDefault = (() => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+})()
 
 export const VendorPage = () => (
   <ModuleDataPage module="purchase" title="Vendor" fields={[
     { name: 'vendorName', label: 'Vendor name' },
-    { name: 'email', label: 'Email', type: 'email' },
-    { name: 'phone', label: 'Phone' },
-    { name: 'streetNumber', label: 'Street Number' },
-    { name: 'streetName', label: 'Street Name' },
+    { name: 'email', label: 'Email ID', type: 'email' },
+    { name: 'phone', label: 'Contact Number' },
+    { name: 'contactPersonName', label: 'Contact Person Name' },
+    { name: 'streetNumber', label: 'Street' },
+    { name: 'streetName', label: 'Village / Town / District' },
     { name: 'city', label: 'City' },
-    { name: 'state', label: 'State' },
-    { name: 'country', label: 'Country' },
-    { name: 'zipcode', label: 'Zip Code' },
-    { name: 'pan', label: 'PAN' },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes' },
+    { name: 'pan', label: 'PAN', copyOnHover: true },
     { name: 'gstin', label: 'GSTIN' },
-    { name: 'bankDetails', label: 'Bank Details', section: 'Bank Details' },
-    { name: 'bankName', label: 'Bank Name' },
+    { name: 'bankName', label: 'Bank Name' , section: 'Bank Details'},
     { name: 'accountNumber', label: 'Account Number' },
     { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'msmestatus', label: 'MSME Status', type: 'select', options: ['Registered', 'Unregistered'] },
-    { name: 'msmeNumber', label: 'MSME Number' , visibleWhen: [
-        { field: 'msmestatus', values: ['Registered'] }
+    { name: 'msmeStatus', label: 'MSME Status', section: 'MSME Details', type: 'select', options: ['Registered', 'Unregistered'] },
+    { name: 'msmeNumber', label: 'MSME Number' , required: false, visibleWhen: [
+        { field: 'msmeStatus', values: ['Registered'] }
       ]},
     
-    { name: 'activity', label: 'Activity', type: 'select', options: ['Manufacturing', 'Service', 'Trading'], visibleWhen: [
-        { field: 'msmestatus', values: ['Registered'] }
+    { name: 'activity', label: 'Activity', type: 'select', required: false, options: ['Manufacturer', 'Service Provider', 'Trader'], visibleWhen: [
+        { field: 'msmeStatus', values: ['Registered'], }, 
       ]},
   ]} />
 )
 
-export const AdvanceRequisitionPage = () => (
-  <ModuleDataPage module="purchase" title="Advance Requisition" fields={[
-    { name: 'vendorname', label: 'Name' },
+export const AdvanceRequisitionPage = () => {
+  const session = useAppStore((state) => state.session)
+  return <ModuleDataPage module="purchase" title="Advance Requisition" fields={[
+    { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
+    { name: 'vendorId', label: 'Vendor ID', hidden: true },
     { name: 'streetNumber', label: 'Street Number' },
     { name: 'streetName', label: 'Street Name' },
     { name: 'city', label: 'City' },
-    { name: 'state', label: 'State' },
-    { name: 'country', label: 'Country' },
-    { name: 'zipcode', label: 'Zip Code' },
-    { name: 'bankDetails', label: 'Bank Details', section: 'Bank Details' },
-    { name: 'bankName', label: 'Bank Name' },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'zipcode', label: 'Zip Code', type: 'select', lookup: 'pincodes' },
+    { name: 'bankName', label: 'Bank Name' , section: 'Bank Details' },
     { name: 'accountNumber', label: 'Account Number' },
     { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'purchaseOrderNumber', label: 'Purchase Order Number' },
+    { name: 'purchaseOrderNumber', label: 'Purchase Order Number', type: 'select', lookup: 'purchase-orders' },
+    { name: 'purchaseOrderId', label: 'Purchase Order ID', hidden: true },
     { name: 'purchaseOrderDate', label: 'Purchase Order Date', type: 'date' },
     { name: 'PurchaseOrderValueBeforeGST', label: 'Purchase Order Value Before GST', type: 'number' },
     { name: 'purchaseOrderValueAfterGST', label: 'Purchase Order Value After GST', type: 'number' },
     { name: 'advanceRequestedAmount', label: 'Advance Requested Amount', type: 'number' },
-    { name: 'createdBy', label: 'Created by' },
+    { name: 'createdBy', label: 'Created by', defaultValue: session?.name ?? '' },
+    { name: 'createdByEmployeeId', label: 'Employee ID', hidden: true, defaultValue: session?.employee_id ? String(session.employee_id) : '' },
+    { name: 'createdByEmployeeName', label: 'Employee Name', readOnly: true, defaultValue: session?.employee_name ?? session?.name ?? '' },
+    { name: 'createdByDesignation', label: 'Employee Designation', readOnly: true, defaultValue: session?.designation ?? '' },
+    { name: 'createdBySignature', label: 'Employee Signature', readOnly: true, image: true, defaultValue: session?.signature ?? '' },
     { name: 'checkedBy', label: 'Checked by' },
     { name: 'approvedBy', label: 'Approved by' }
   ]} />
-)
+}
 
 export const QuotationComparisonPage = () => (
   <ModuleDataPage module="purchase" title="Quotation Comparison" fields={[
-    { name: 'vendorname', label: 'Vendor Name' },
-    { name: 'streetNumber', label: 'Street Number' },
-    { name: 'streetName', label: 'Street Name' },
+    { name: 'quotationNumber', label: 'Quotation Number', readOnly: true, required: false },
+    { name: 'quotationDate', label: 'Quotation date', type: 'date', defaultValue: quotationDateDefault },
+    { name: 'quotationDocument', label: 'Quotation Document', type: 'file', required: false },
+    { name: 'deliveryterms', label: 'Delivery Terms' },
+    { name: 'paymentterms', label: 'Payment Terms' },
+    { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions' },
+  ]} itemFields={[
+    { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
+    { name: 'streetNumber', label: 'Street' },
+    { name: 'streetName', label: 'Village / Town / District' },
     { name: 'city', label: 'City' },
-    { name: 'state', label: 'State' },
-    { name: 'country', label: 'Country' },
-    { name: 'zipcode', label: 'Zip Code' },
-    { name: 'quotationNumber', label: 'Quotation Number' },
-    { name: 'quotationDate', label: 'Quotation date', type: 'date' },
-    { name: 'item', label: 'Item' },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes' },
+    { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
     { name: 'description', label: 'Description' },
     { name: 'quantity', label: 'Quantity', type: 'number' },
     { name: 'uom', label: 'UOM' },
     { name: 'rate', label: 'Rate', type: 'number' },
-    { name: 'amount', label: 'Amount', type: 'number' },
-    { name: 'totalAmount', label: 'Grand Total', type: 'number' },
-    { name: 'deliveryterms', label: 'Delivery Terms' },
-    { name: 'paymentterms', label: 'Payment Terms' },
-    { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions' },
-  ]} />
+    { name: 'gstRate', label: 'GST Rate', type: 'number', readOnly: true, defaultValue: '18' },
+    { name: 'amount', label: 'Amount', type: 'number', readOnly: true },
+    { name: 'tax', label: 'Tax', type: 'number', readOnly: true },
+    { name: 'totalAmount', label: 'Total', type: 'number', readOnly: true },
+  ]} itemSectionTitle="Item Details" itemAddLabel="+ Add Vendor" />
 )
 
 export const PurchaseOrderPage = () => (
   <ModuleDataPage module="purchase" title="Purchase Order" fields={[
-    { name: 'orderNumber', label: 'Order number' },
-    { name: 'orderDate', label: 'Order date', type: 'date' },
+    { name: 'orderNumber', label: 'Order number', readOnly: true, required: false },
+    { name: 'orderDate', label: 'Order date', type: 'date', readOnly: true, defaultValue: purchaseDateDefault },
     { name: 'select gst purchased by', label: 'Select GST purchased by', type: 'select', lookup: 'name&address' },
     { name: 'select gst delivery at', label: 'Select GST delivery at', type: 'select', lookup: 'address' },
-    { name: 'indentNumber', label: 'Indent number' },
+    { name: 'indentNumber', label: 'Indent number', type: 'select', lookup: 'indents' },
     { name: 'indentDate', label: 'Indent date', type: 'date' },
-    { name: 'quotationNumber', label: 'Quotation number' },
-    { name: 'quotationDate', label: 'Quotation date', type: 'date' },
-    { name: 'vendorname', label: 'Vendor Name' },
+    { name: 'quotationNumber', label: 'Quotation number', type: 'select', lookup: 'quotation-comparisons' },
+    { name: 'quotationDate', label: 'Quotation date', type: 'date', readOnly: true },
+    { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
+    { name: 'vendorId', label: 'Vendor ID', hidden: true },
     { name: 'streetNumber', label: 'Street Number' },
     { name: 'streetName', label: 'Street Name' },
     { name: 'city', label: 'City' },
-    { name: 'state', label: 'State' },
-    { name: 'country', label: 'Country' },
-    { name: 'zipcode', label: 'Zip Code' },
-    { name: 'bankDetails', label: 'Bank Details', section: 'Bank Details' },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'zipcode', label: 'Zip Code', type: 'select', lookup: 'pincodes' },
     { name: 'bankName', label: 'Bank Name' },
     { name: 'accountNumber', label: 'Account Number' },
     { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'item', label: 'Item' },
+    { name: 'Deliveryterms', label: 'Delivery Terms', afterItems: true },
+    { name: 'Paymentterms', label: 'Payment Terms', afterItems: true },
+    { name: 'defaultTerms&Conditions', label: 'Default Terms & Conditions', afterItems: true },
+    { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions', afterItems: true },
+    { name: 'createdBy', label: 'Created by', required: false },
+    { name: 'checkedBy', label: 'Checked by', required: false },
+    { name: 'approvedBy', label: 'Approved by', required: false }
+  ]} itemFields={[
+    { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
     { name: 'description', label: 'Description' },
     { name: 'quantity', label: 'Quantity', type: 'number' },
     { name: 'uom', label: 'UOM' },
     { name: 'rate', label: 'Rate', type: 'number' },
-    { name: 'amount', label: 'Amount', type: 'number' },
-    { name: 'totalAmount', label: 'Grand Total', type: 'number' },
-    { name: 'Deliveryterms', label: 'Delivery Terms' },
-    { name: 'Paymentterms', label: 'Payment Terms' },
-    { name: 'defaultTerms&Conditions', label: 'Default Terms & Conditions' },
-    { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions' },
-    { name: 'createdBy', label: 'Created by' },
-    { name: 'checkedBy', label: 'Checked by' },
-    { name: 'approvedBy', label: 'Approved by' }
+    { name: 'gstRate', label: 'GST Rate', type: 'number', readOnly: true, defaultValue: '18' },
+    { name: 'costElement', label: 'Cost Element', type: 'select', lookup: 'cost-elements' },
+    { name: 'amount', label: 'Amount', type: 'number', readOnly: true },
+    { name: 'tax', label: 'Tax', type: 'number', readOnly: true },
+    { name: 'totalAmount', label: 'Total', type: 'number', readOnly: true },
   ]} />
 )

@@ -2,9 +2,10 @@
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+import json
 from typing import Any
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.models.purchase_invoice import (
@@ -13,18 +14,18 @@ from app.models.purchase_invoice import (
     PurchaseQuotationComparison,
     PurchaseVendor,
 )
+from app.modules.bank.models import BankPayment, BankPaymentItem
 from app.repositories.purchase_repository import PURCHASE_MODELS, PurchaseRepository
 
 FIELDS: dict[str, set[str]] = {
     "vendors": {
-        "vendorName", "email", "phone", "streetNumber", "streetName", "city",
-        "state", "country", "zipcode", "pan", "gstin", "bankDetails",
-        "bankName", "accountNumber", "ifscCode", "msmeDetails", "msmeStatus",
-        "msmeNumber", "activity",
+        "vendorName", "email", "phone", "streetNumber",
+        "streetName", "city", "state", "country", "zipcode", "pan", "gstin",
+        "bankName", "accountNumber", "ifscCode", "msmeStatus",
     },
     "advance-requisitions": {
         "vendorname", "streetNumber", "streetName", "city", "state", "country",
-        "zipcode", "bankDetails", "bankName", "accountNumber", "ifscCode",
+        "zipcode", "bankName", "accountNumber", "ifscCode",
         "purchaseOrderNumber", "purchaseOrderDate",
         "PurchaseOrderValueBeforeGST", "purchaseOrderValueAfterGST",
         "advanceRequestedAmount", "createdBy", "checkedBy", "approvedBy",
@@ -38,11 +39,11 @@ FIELDS: dict[str, set[str]] = {
     "orders": {
         "orderNumber", "orderDate", "indentNumber", "indentDate",
         "quotationNumber", "quotationDate", "vendorname", "streetNumber",
-        "streetName", "city", "state", "country", "zipcode", "bankDetails",
+        "streetName", "city", "state", "country", "zipcode",
         "bankName", "accountNumber", "ifscCode", "item", "description",
         "quantity", "uom", "rate", "amount", "totalAmount", "Deliveryterms",
         "Paymentterms", "defaultTerms&Conditions",
-        "additionalTerms&Conditions", "createdBy", "checkedBy", "approvedBy",
+        "additionalTerms&Conditions",
     },
 }
 
@@ -63,7 +64,8 @@ NUMBER_FIELDS: dict[str, set[str]] = {
 
 MAX_LENGTHS: dict[str, dict[str, int]] = {
     "vendors": {
-        "vendorName": 255, "email": 255, "phone": 20, "streetNumber": 100,
+        "vendorName": 255, "email": 255, "phone": 20, "contactPersonName": 255,
+        "streetNumber": 100,
         "streetName": 255, "city": 100, "state": 100, "country": 100,
         "zipcode": 20, "pan": 20, "gstin": 20, "bankName": 150,
         "accountNumber": 50, "ifscCode": 20, "msmeStatus": 50,
@@ -89,10 +91,23 @@ class PurchaseConflictError(ValueError):
     pass
 
 
-def _validate_payload(form_type: str, payload: dict[str, Any]) -> dict[str, str]:
+COLLECTION_FIELDS = {"items", "vendors"}
+OPTIONAL_FIELDS = {
+    "taxType", "subtotal", "taxAmount", "grandTotal",
+    "addresses", "bankAccounts", "quotationDocument", "contactPersonName",
+    "bankDetails", "msmeDetails", "msmeNumber", "activity",
+    "createdBy", "checkedBy", "approvedBy",
+    "select gst purchased by", "select gst delivery at",
+    "vendorId", "purchaseOrderId", "createdByEmployeeId",
+    "createdByEmployeeName", "createdByDesignation",
+    "createdBySignature",
+}
+
+
+def _validate_payload(form_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     expected = FIELDS[form_type]
     missing = expected - payload.keys()
-    extra = payload.keys() - expected
+    extra = payload.keys() - expected - COLLECTION_FIELDS - OPTIONAL_FIELDS
     if missing:
         raise PurchaseValidationError(
             f"Missing required Purchase fields: {', '.join(sorted(missing))}"
@@ -102,7 +117,7 @@ def _validate_payload(form_type: str, payload: dict[str, Any]) -> dict[str, str]
             f"Unexpected Purchase fields: {', '.join(sorted(extra))}"
         )
 
-    values: dict[str, str] = {}
+    values: dict[str, Any] = {}
     for key in expected:
         value = payload[key]
         if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
@@ -141,15 +156,123 @@ def _validate_payload(form_type: str, payload: dict[str, Any]) -> dict[str, str]
                 )
         values[key] = text_value
 
+    for key in COLLECTION_FIELDS & payload.keys():
+        values[key] = payload[key]
+    for key in OPTIONAL_FIELDS & payload.keys():
+        value = payload[key]
+        if key == "contactPersonName" and len(str(value)) > 255:
+            raise PurchaseValidationError(
+                "contactPersonName must be no longer than 255 characters"
+            )
+        values[key] = value
+
     if form_type == "vendors":
         if values["msmeStatus"] not in {"Registered", "Unregistered"}:
             raise PurchaseValidationError("msmeStatus is invalid")
-        if values["activity"] not in {"Manufacturing", "Service", "Trading"}:
-            raise PurchaseValidationError("activity is invalid")
+        if values["msmeStatus"] == "Registered":
+            activity = str(values.get("activity", "")).strip()
+            msme_number = str(values.get("msmeNumber", "")).strip()
+            if not activity:
+                raise PurchaseValidationError("activity is required for Registered MSME")
+            if not msme_number:
+                raise PurchaseValidationError("msmeNumber is required for Registered MSME")
+            if activity not in {
+                "Manufacturing", "Manufacturer", "Service", "Service Provider",
+                "Trading", "Trader",
+            }:
+                raise PurchaseValidationError("activity is invalid")
         email = values["email"]
         if email.count("@") != 1 or "." not in email.rsplit("@", 1)[-1]:
             raise PurchaseValidationError("email must be a valid email address")
     return values
+
+
+def _parse_collection(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise PurchaseValidationError("Collection payload is invalid JSON") from error
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _vendors_from_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    vendors: list[dict[str, Any]] = []
+    for item in items:
+        vendor_name = str(
+            item.get("vendorName", item.get("vendorname", ""))
+        ).strip()
+        if not vendor_name:
+            continue
+        vendor = next(
+            (
+                existing
+                for existing in vendors
+                if str(existing.get("vendorName", "")).casefold()
+                == vendor_name.casefold()
+            ),
+            None,
+        )
+        if vendor is None:
+            vendor = {
+                "vendorName": vendor_name,
+                "address": {
+                    "streetNumber": item.get("streetNumber", ""),
+                    "streetName": item.get("streetName", ""),
+                    "city": item.get("city", ""),
+                    "state": item.get("state", ""),
+                    "country": item.get("country", ""),
+                    "zipcode": item.get("zipcode", ""),
+                },
+                "items": [],
+            }
+            vendors.append(vendor)
+        vendor["items"].append(item)
+    return vendors
+
+
+def _normalize_items(values: dict[str, Any]) -> tuple[list[dict[str, Any]], Decimal, Decimal]:
+    rows = _parse_collection(values.get("items"))
+    if not rows:
+        rows = [{
+            "item": values["item"],
+            "description": values["description"],
+            "quantity": values["quantity"],
+            "uom": values["uom"],
+            "rate": values["rate"],
+            "gstRate": values.get("gstRate", "0"),
+        }]
+
+    normalized: list[dict[str, Any]] = []
+    subtotal = Decimal("0")
+    tax_amount = Decimal("0")
+    for row in rows:
+        quantity = _as_decimal(str(row.get("quantity", "0")))
+        rate = _as_decimal(str(row.get("rate", "0")))
+        gst_rate_value = row.get("gstRate", row.get("gst_rate"))
+        gst_rate = (
+            Decimal("18")
+            if gst_rate_value is None or not str(gst_rate_value).strip()
+            else _as_decimal(str(gst_rate_value))
+        )
+        amount = (quantity * rate).quantize(Decimal("0.01"))
+        tax = (amount * gst_rate / Decimal("100")).quantize(Decimal("0.01"))
+        subtotal += amount
+        tax_amount += tax
+        normalized.append({
+            **row,
+            "item": str(row.get("item", row.get("itemId", ""))),
+            "description": str(row.get("description", "")),
+            "quantity": float(quantity),
+            "uom": str(row.get("uom", "")),
+            "rate": float(rate),
+            "gstRate": float(gst_rate),
+            "amount": float(amount),
+            "taxAmount": float(tax),
+        })
+    return normalized, subtotal.quantize(Decimal("0.01")), tax_amount.quantize(Decimal("0.01"))
 
 
 def _as_date(value: str) -> date:
@@ -162,6 +285,36 @@ def _as_decimal(value: str) -> Decimal:
 
 def _as_json_number(value: str) -> float:
     return float(_as_decimal(value))
+
+
+def _next_quotation_number(db: Session) -> str:
+    if db.get_bind().dialect.name == "postgresql":
+        next_id = int(
+            db.execute(
+                text("SELECT nextval('purchase_quotation_comparison_id_seq')")
+            ).scalar_one()
+        )
+    else:
+        next_id = int(
+            db.execute(
+                select(func.max(PurchaseQuotationComparison.id))
+            ).scalar_one() or 0
+        ) + 1
+    return f"QUO-{next_id:06d}"
+
+
+def _next_purchase_order_number(db: Session) -> str:
+    if db.get_bind().dialect.name == "postgresql":
+        next_id = int(
+            db.execute(
+                text("SELECT nextval('purchase_order_id_seq')")
+            ).scalar_one()
+        )
+    else:
+        next_id = int(
+            db.execute(select(func.max(PurchaseOrder.id))).scalar_one() or 0
+        ) + 1
+    return f"PO-{next_id:06d}"
 
 
 def _lookup_vendor_id(db: Session, vendor_name: str) -> int | None:
@@ -207,7 +360,7 @@ def _bank_payload(values: dict[str, str], existing: Any = None) -> dict[str, Any
     return _merge_json(
         existing,
         {
-            "bankDetails": values["bankDetails"],
+            "bankDetails": values.get("bankDetails", ""),
             "bankName": values["bankName"],
             "accountNumber": values["accountNumber"],
             "ifscCode": values["ifscCode"],
@@ -222,6 +375,82 @@ def _merge_collection(existing: Any, updates: dict[str, Any]) -> list[dict[str, 
     else:
         items.insert(0, updates)
     return items
+
+
+def _employee_details(db: Session, employee_id: Any) -> dict[str, Any] | None:
+    try:
+        candidate_id = int(employee_id)
+    except (TypeError, ValueError):
+        return None
+    row = db.execute(
+        text(
+            """
+            SELECT candidate.id, candidate.candidate_name, employment.designation,
+                   employment.employee_signature
+            FROM hr_candidate_enquiry AS candidate
+            LEFT JOIN LATERAL (
+                SELECT designation, employee_signature
+                FROM hr_on_employment
+                WHERE employee_refno_id = candidate.id
+                ORDER BY id DESC LIMIT 1
+            ) AS employment ON TRUE
+            WHERE candidate.id = :candidate_id
+            """
+        ),
+        {"candidate_id": candidate_id},
+    ).mappings().first()
+    if row is None:
+        return None
+    return {
+        "employeeId": row["id"],
+        "employeeName": row["candidate_name"],
+        "designation": row["designation"],
+        "signature": row["employee_signature"],
+    }
+
+
+def _sync_bank_payment(db: Session, record: PurchaseAdvanceRequisition) -> None:
+    bank = record.vendor_bank_details if isinstance(record.vendor_bank_details, dict) else {}
+    payment = (
+        db.query(BankPayment)
+        .filter(BankPayment.advance_requisition_id == record.id)
+        .first()
+    )
+    if payment is None:
+        payment = BankPayment(
+            advance_requisition_id=record.id,
+            bank_name=str(bank.get("bankName") or "Vendor Bank"),
+            payment_voucher_date=date.today(),
+            total_bank_amount=record.advance_requested_amount,
+            total_credit_amount=record.advance_requested_amount,
+            description=f"Advance requisition {record.id} - PO {record.purchase_order_no or ''}",
+        )
+        db.add(payment)
+        db.flush()
+    else:
+        payment.bank_name = str(bank.get("bankName") or "Vendor Bank")
+        payment.payment_voucher_date = date.today()
+        payment.total_bank_amount = record.advance_requested_amount
+        payment.total_credit_amount = record.advance_requested_amount
+        payment.description = f"Advance requisition {record.id} - PO {record.purchase_order_no or ''}"
+
+    item = (
+        db.query(BankPaymentItem)
+        .filter(BankPaymentItem.payment_id == payment.id)
+        .first()
+    )
+    if item is None:
+        item = BankPaymentItem(
+            payment_id=payment.id,
+            recipient_gl_account=str(bank.get("accountNumber") or ""),
+            bill_reference=record.purchase_order_no,
+            debit_amount=record.advance_requested_amount,
+        )
+        db.add(item)
+    else:
+        item.recipient_gl_account = str(bank.get("accountNumber") or "")
+        item.bill_reference = record.purchase_order_no
+        item.debit_amount = record.advance_requested_amount
 
 
 class PurchaseService:
@@ -250,6 +479,18 @@ class PurchaseService:
         *,
         commit: bool = True,
     ):
+        payload = dict(payload)
+        if (
+            form_type == "quotation-comparisons"
+            and not str(payload.get("quotationNumber", "")).strip()
+        ):
+            payload["quotationNumber"] = "AUTO"
+        payload = dict(payload)
+        if form_type == "orders":
+            if not str(payload.get("orderNumber", "")).strip():
+                payload["orderNumber"] = "AUTO"
+            if not str(payload.get("orderDate", "")).strip():
+                payload["orderDate"] = date.today().isoformat()
         values = _validate_payload(form_type, payload)
 
         if form_type == "vendors":
@@ -257,6 +498,7 @@ class PurchaseService:
                 vendor_name=values["vendorName"],
                 email_id=values["email"],
                 contact_no=values["phone"],
+                contact_person_name=values.get("contactPersonName", ""),
                 street_no=values["streetNumber"],
                 street_name=values["streetName"],
                 city=values["city"],
@@ -265,22 +507,35 @@ class PurchaseService:
                 pin=values["zipcode"],
                 pan=values["pan"],
                 gstn=values["gstin"],
-                bank_details=values["bankDetails"],
+                bank_details=values.get("bankDetails", ""),
                 bank_name=values["bankName"],
                 account_no=values["accountNumber"],
                 ifsc=values["ifscCode"],
-                msme_details=values["msmeDetails"],
+                msme_details=values.get("msmeDetails", ""),
                 msme_status=values["msmeStatus"],
-                msme_no=values["msmeNumber"],
-                activity=values["activity"],
+                msme_no=values.get("msmeNumber", ""),
+                activity=values.get("activity", ""),
+                addresses=_parse_collection(values.get("addresses")),
+                bank_accounts=_parse_collection(values.get("bankAccounts")),
             )
         elif form_type == "advance-requisitions":
+            purchase_order_id = values.get("purchaseOrderId")
+            if purchase_order_id:
+                order = db.query(PurchaseOrder).filter(
+                    PurchaseOrder.id == int(purchase_order_id)
+                ).first()
+                if order is None:
+                    raise PurchaseValidationError("purchaseOrderId is invalid")
+            employee_details = _employee_details(
+                db, values.get("createdByEmployeeId")
+            )
             record = PurchaseAdvanceRequisition(
                 vendor_id=_lookup_vendor_id(db, values["vendorname"]),
                 vendor_name=values["vendorname"],
                 vendor_address=_address_payload(values),
                 vendor_bank_details=_bank_payload(values),
                 purchase_order_no=values["purchaseOrderNumber"],
+                purchase_order_id=int(purchase_order_id) if purchase_order_id else None,
                 purchase_order_date=_as_date(values["purchaseOrderDate"]),
                 purchase_order_value_before_gst=_as_decimal(
                     values["PurchaseOrderValueBeforeGST"]
@@ -290,34 +545,43 @@ class PurchaseService:
                 ),
                 advance_requested_amount=_as_decimal(values["advanceRequestedAmount"]),
                 created_by=values["createdBy"],
+                created_by_employee_id=(
+                    employee_details["employeeId"] if employee_details else None
+                ),
+                created_by_details=employee_details,
                 checked_by=values["checkedBy"],
                 approved_by=values["approvedBy"],
             )
         elif form_type == "quotation-comparisons":
-            record = PurchaseQuotationComparison(
-                comparison_no=values["quotationNumber"],
-                comparison_date=_as_date(values["quotationDate"]),
-                vendors=[{
+            items, subtotal, tax_amount = _normalize_items(values)
+            vendors = _parse_collection(values.get("vendors"))
+            if not vendors:
+                vendors = _vendors_from_items(items)
+            if not vendors:
+                vendors = [{
+                    "vendorId": values.get("vendorId"),
                     "vendorName": values["vendorname"],
                     "address": _address_payload(values),
-                }],
-                items=[{
-                    "item": values["item"],
-                    "description": values["description"],
-                    "quantity": _as_json_number(values["quantity"]),
-                    "uom": values["uom"],
-                    "rate": _as_json_number(values["rate"]),
-                    "amount": _as_json_number(values["amount"]),
-                }],
-                total_amount=_as_decimal(values["amount"]),
-                grand_total=_as_decimal(values["totalAmount"]),
+                    "quotationNumber": values["quotationNumber"],
+                    "quotationDate": values["quotationDate"],
+                    "items": items,
+                }]
+            record = PurchaseQuotationComparison(
+                comparison_no=_next_quotation_number(db),
+                comparison_date=_as_date(values["quotationDate"]),
+                vendors=vendors,
+                items=items,
+                total_amount=subtotal,
+                tax_amount=tax_amount,
+                grand_total=subtotal + tax_amount,
                 delivery_terms=values["deliveryterms"],
                 payment_terms=values["paymentterms"],
                 additional_terms_conditions=values["additionalTerms&Conditions"],
             )
         else:
+            items, subtotal, tax_amount = _normalize_items(values)
             record = PurchaseOrder(
-                purchase_order_no=values["orderNumber"],
+                purchase_order_no=_next_purchase_order_number(db),
                 purchase_order_date=_as_date(values["orderDate"]),
                 indent_no=values["indentNumber"],
                 indent_date=_as_date(values["indentDate"]),
@@ -327,25 +591,28 @@ class PurchaseService:
                 vendor_name=values["vendorname"],
                 vendor_address=_address_payload(values),
                 vendor_bank_details=_bank_payload(values),
-                items=[{
-                    "item": values["item"],
-                    "description": values["description"],
-                    "quantity": _as_json_number(values["quantity"]),
-                    "uom": values["uom"],
-                    "rate": _as_json_number(values["rate"]),
-                    "amount": _as_json_number(values["amount"]),
-                }],
-                total_amount=_as_decimal(values["amount"]),
-                grand_total=_as_decimal(values["totalAmount"]),
+                items=items,
+                total_amount=subtotal,
+                tax_amount=tax_amount,
+                grand_total=subtotal + tax_amount,
                 delivery_terms=values["Deliveryterms"],
                 payment_terms=values["Paymentterms"],
                 default_terms_conditions=values["defaultTerms&Conditions"],
                 additional_terms_conditions=values["additionalTerms&Conditions"],
-                created_by=values["createdBy"],
-                checked_by=values["checkedBy"],
-                approved_by=values["approvedBy"],
+                created_by=values.get("createdBy", ""),
+                checked_by=values.get("checkedBy", ""),
+                approved_by=values.get("approvedBy", ""),
             )
 
+        if form_type == "advance-requisitions":
+            record = PurchaseRepository.create(db, record, commit=False)
+            _sync_bank_payment(db, record)
+            if commit:
+                db.commit()
+            else:
+                db.flush()
+            db.refresh(record)
+            return record
         return PurchaseRepository.create(db, record, commit=commit)
 
     @staticmethod
@@ -365,17 +632,20 @@ class PurchaseService:
                 "pin": "zipcode",
                 "pan": "pan",
                 "gstn": "gstin",
-                "bank_details": "bankDetails",
                 "bank_name": "bankName",
                 "account_no": "accountNumber",
                 "ifsc": "ifscCode",
-                "msme_details": "msmeDetails",
                 "msme_status": "msmeStatus",
-                "msme_no": "msmeNumber",
-                "activity": "activity",
             }
             for column, key in field_map.items():
                 setattr(record, column, values[key])
+            record.bank_details = values.get("bankDetails", "")
+            record.msme_details = values.get("msmeDetails", "")
+            record.msme_no = values.get("msmeNumber", "")
+            record.activity = values.get("activity", "")
+            record.contact_person_name = values.get("contactPersonName", "")
+            record.addresses = _parse_collection(values.get("addresses"))
+            record.bank_accounts = _parse_collection(values.get("bankAccounts"))
         elif form_type == "advance-requisitions":
             vendor_id = _lookup_vendor_id(db, values["vendorname"])
             if vendor_id is not None:
@@ -384,6 +654,13 @@ class PurchaseService:
             record.vendor_address = _address_payload(values, record.vendor_address)
             record.vendor_bank_details = _bank_payload(values, record.vendor_bank_details)
             record.purchase_order_no = values["purchaseOrderNumber"]
+            if values.get("purchaseOrderId"):
+                order = db.query(PurchaseOrder).filter(
+                    PurchaseOrder.id == int(values["purchaseOrderId"])
+                ).first()
+                if order is None:
+                    raise PurchaseValidationError("purchaseOrderId is invalid")
+                record.purchase_order_id = int(values["purchaseOrderId"])
             record.purchase_order_date = _as_date(values["purchaseOrderDate"])
             record.purchase_order_value_before_gst = _as_decimal(
                 values["PurchaseOrderValueBeforeGST"]
@@ -393,44 +670,38 @@ class PurchaseService:
             )
             record.advance_requested_amount = _as_decimal(values["advanceRequestedAmount"])
             record.created_by = values["createdBy"]
+            employee_details = _employee_details(
+                db, values.get("createdByEmployeeId")
+            )
+            record.created_by_employee_id = (
+                employee_details["employeeId"] if employee_details else None
+            )
+            record.created_by_details = employee_details
             record.checked_by = values["checkedBy"]
             record.approved_by = values["approvedBy"]
         elif form_type == "quotation-comparisons":
+            items, subtotal, tax_amount = _normalize_items(values)
+            vendors = _parse_collection(values.get("vendors"))
+            if not vendors:
+                vendors = _vendors_from_items(items)
+            if not vendors:
+                vendors = [{
+                    "vendorName": values["vendorname"],
+                    "address": _address_payload(values),
+                    "items": items,
+                }]
             record.comparison_no = values["quotationNumber"]
             record.comparison_date = _as_date(values["quotationDate"])
-            existing_vendors = (
-                record.vendors if isinstance(record.vendors, list) else []
-            )
-            first_vendor = (
-                existing_vendors[0]
-                if existing_vendors and isinstance(existing_vendors[0], dict)
-                else {}
-            )
-            existing_address = first_vendor.get("address")
-            record.vendors = _merge_collection(
-                record.vendors,
-                {
-                    "vendorName": values["vendorname"],
-                    "address": _address_payload(values, existing_address),
-                },
-            )
-            record.items = _merge_collection(
-                record.items,
-                {
-                    "item": values["item"],
-                    "description": values["description"],
-                    "quantity": _as_json_number(values["quantity"]),
-                    "uom": values["uom"],
-                    "rate": _as_json_number(values["rate"]),
-                    "amount": _as_json_number(values["amount"]),
-                },
-            )
-            record.total_amount = _as_decimal(values["amount"])
-            record.grand_total = _as_decimal(values["totalAmount"])
+            record.vendors = vendors
+            record.items = items
+            record.total_amount = subtotal
+            record.tax_amount = tax_amount
+            record.grand_total = subtotal + tax_amount
             record.delivery_terms = values["deliveryterms"]
             record.payment_terms = values["paymentterms"]
             record.additional_terms_conditions = values["additionalTerms&Conditions"]
         else:
+            items, subtotal, tax_amount = _normalize_items(values)
             vendor_id = _lookup_vendor_id(db, values["vendorname"])
             if vendor_id is not None:
                 record.vendor_id = vendor_id
@@ -443,29 +714,27 @@ class PurchaseService:
             record.vendor_name = values["vendorname"]
             record.vendor_address = _address_payload(values, record.vendor_address)
             record.vendor_bank_details = _bank_payload(values, record.vendor_bank_details)
-            record.items = _merge_collection(
-                record.items,
-                {
-                    "item": values["item"],
-                    "description": values["description"],
-                    "quantity": _as_json_number(values["quantity"]),
-                    "uom": values["uom"],
-                    "rate": _as_json_number(values["rate"]),
-                    "amount": _as_json_number(values["amount"]),
-                },
-            )
-            record.total_amount = _as_decimal(values["amount"])
-            record.grand_total = _as_decimal(values["totalAmount"])
+            record.items = items
+            record.total_amount = subtotal
+            record.tax_amount = tax_amount
+            record.grand_total = subtotal + tax_amount
             record.delivery_terms = values["Deliveryterms"]
             record.payment_terms = values["Paymentterms"]
             record.default_terms_conditions = values["defaultTerms&Conditions"]
             record.additional_terms_conditions = values["additionalTerms&Conditions"]
-            record.created_by = values["createdBy"]
-            record.checked_by = values["checkedBy"]
-            record.approved_by = values["approvedBy"]
+            record.created_by = values.get("createdBy", "")
+            record.checked_by = values.get("checkedBy", "")
+            record.approved_by = values.get("approvedBy", "")
 
         record.updated_at = func.now()
-        return PurchaseRepository.update(db, record)
+        updated = PurchaseRepository.update(
+            db, record, commit=form_type != "advance-requisitions"
+        )
+        if form_type == "advance-requisitions":
+            _sync_bank_payment(db, updated)
+            db.commit()
+            db.refresh(updated)
+        return updated
 
     @staticmethod
     def delete(db: Session, form_type: str, record) -> None:
@@ -511,16 +780,29 @@ class PurchaseService:
                 "zipcode": record.pin,
                 "pan": record.pan,
                 "gstin": record.gstn,
-                "bankDetails": record.bank_details,
                 "bankName": record.bank_name,
                 "accountNumber": record.account_no,
                 "ifscCode": record.ifsc,
-                "msmeDetails": record.msme_details,
                 "msmeStatus": record.msme_status,
                 "msmeNumber": record.msme_no,
                 "activity": record.activity,
             }
+            if record.bank_details:
+                payload["bankDetails"] = record.bank_details
+            if record.msme_details:
+                payload["msmeDetails"] = record.msme_details
+            if record.contact_person_name:
+                payload["contactPersonName"] = record.contact_person_name
+            if record.addresses:
+                payload["addresses"] = json.dumps(record.addresses)
+            if record.bank_accounts:
+                payload["bankAccounts"] = json.dumps(record.bank_accounts)
         elif form_type == "advance-requisitions":
+            employee_details = (
+                record.created_by_details
+                if isinstance(record.created_by_details, dict)
+                else {}
+            )
             payload = {
                 "vendorname": record.vendor_name,
                 "streetNumber": _json_value(record.vendor_address, "streetNumber", "street_no"),
@@ -539,6 +821,11 @@ class PurchaseService:
                 "purchaseOrderValueAfterGST": str(record.purchase_order_value_with_gst or ""),
                 "advanceRequestedAmount": str(record.advance_requested_amount or ""),
                 "createdBy": record.created_by,
+                "createdByEmployeeId": str(record.created_by_employee_id or ""),
+                "createdByEmployeeName": str(employee_details.get("employeeName") or ""),
+                "createdByDesignation": str(employee_details.get("designation") or ""),
+                "createdBySignature": str(employee_details.get("signature") or ""),
+                "purchaseOrderId": str(record.purchase_order_id or ""),
                 "checkedBy": record.checked_by,
                 "approvedBy": record.approved_by,
             }
@@ -566,6 +853,8 @@ class PurchaseService:
                 "deliveryterms": record.delivery_terms,
                 "paymentterms": record.payment_terms,
                 "additionalTerms&Conditions": record.additional_terms_conditions,
+                "vendors": json.dumps(record.vendors or []),
+                "items": json.dumps(record.items or []),
             }
         else:
             address = record.vendor_address
@@ -603,6 +892,7 @@ class PurchaseService:
                 "createdBy": record.created_by,
                 "checkedBy": record.checked_by,
                 "approvedBy": record.approved_by,
+                "items": json.dumps(record.items or []),
             }
         return {
             "id": record.id,

@@ -55,15 +55,13 @@ const ProfilePage = () => {
       setIsLoading(true)
       setError('')
       try {
-        const [profileRecords, states, pincodes, countries] = await Promise.all([
+        const [profileRecords, countries] = await Promise.all([
           getProfiles(),
-          getProfileLookups('states'),
-          getProfileLookups('pincodes'),
           getProfileLookups('countries')
         ])
         if (!cancelled) {
           setRecords(profileRecords)
-          setLookups({ states, pincodes, countries })
+          setLookups({ states: [], pincodes: [], countries })
         }
       } catch (loadError) {
         if (!cancelled) {
@@ -87,6 +85,38 @@ const ProfilePage = () => {
   const resetForm = () => {
     formRef.current?.reset()
     setEditingId(null)
+    setLookups((current) => ({ ...current, states: [], pincodes: [] }))
+  }
+
+  const loadGeo = async (
+    country: string,
+    state: string,
+    pincode: string
+  ) => {
+    if (!country) {
+      setLookups((current) => ({ ...current, states: [], pincodes: [] }))
+      return
+    }
+    const states = await getProfileLookups('states', {
+      country_name: country
+    })
+    setLookups((current) => ({ ...current, states, pincodes: [] }))
+    if (!state) return
+    const selectedState = states.find(
+      (option) => option.value === state || option.label === state
+    )
+    if (!selectedState) return
+    const pincodes = await getProfileLookups('pincodes', {
+      country_name: country,
+      state_name: selectedState.value
+    })
+    setLookups((current) => ({ ...current, pincodes }))
+    if (pincode) {
+      const input = formRef.current?.querySelector<HTMLSelectElement>(
+        '[name="pinCode"]'
+      )
+      if (input) input.value = pincode
+    }
   }
 
   const editRecord = (record: ProfileRecord) => {
@@ -102,6 +132,10 @@ const ProfilePage = () => {
     })
 
     setEditingId(String(record.id))
+    const country = String(record.country ?? '')
+    const state = String(record.state ?? '')
+    const pincode = String(record.pin_code ?? '')
+    void loadGeo(country, state, pincode)
     setError('')
     setSuccess('')
   }
@@ -191,6 +225,34 @@ const ProfilePage = () => {
                   name={field.name}
                   required={field.required ?? true}
                   defaultValue={field.name === 'primaryCurrency' ? 'INR' : ''}
+                  onChange={async (event) => {
+                    const value = event.currentTarget.value
+                    if (field.name === 'country') {
+                      const stateInput =
+                        formRef.current?.querySelector<HTMLSelectElement>(
+                          '[name="state"]'
+                        )
+                      const pinInput =
+                        formRef.current?.querySelector<HTMLSelectElement>(
+                          '[name="pinCode"]'
+                        )
+                      if (stateInput) stateInput.value = ''
+                      if (pinInput) pinInput.value = ''
+                      await loadGeo(value, '', '')
+                    }
+                    if (field.name === 'state') {
+                      const countryInput =
+                        formRef.current?.querySelector<HTMLSelectElement>(
+                          '[name="country"]'
+                        )
+                      const pinInput =
+                        formRef.current?.querySelector<HTMLSelectElement>(
+                          '[name="pinCode"]'
+                        )
+                      if (pinInput) pinInput.value = ''
+                      await loadGeo(countryInput?.value ?? '', value, '')
+                    }
+                  }}
                 >
                   <option value="" disabled>Select {field.label.toLowerCase()}</option>
                   {field.lookup
