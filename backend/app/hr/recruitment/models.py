@@ -1,4 +1,16 @@
-from sqlalchemy import Boolean, Column, Date, DateTime, Integer, JSON, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -68,4 +80,27 @@ class UserEnquiry(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+
+class PreviousEmployment(Base):
+    __tablename__ = "hr_previous_employment"
+
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_enquiry_id = Column(
+        BigInteger,
+        ForeignKey("hr_user_enquiries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    employer = Column(String(200), nullable=True)
+    position = Column(String(200), nullable=True)
+    department = Column(String(200), nullable=True)
+    working_period = Column(String(150), nullable=True)
+    ctc = Column(Numeric(12, 2), nullable=True)
+    responsibilities = Column(Text, nullable=True)
+    documents = Column(Text, nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=True,
     )
