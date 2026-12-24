@@ -115,6 +115,9 @@ def upgrade() -> None:
         "ALTER TABLE gl_unsecured_loans ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
         "ALTER TABLE gl_sundry_creditors ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
         "ALTER TABLE gl_sundry_debtors ADD COLUMN IF NOT EXISTS form_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE purchase_quotation_comparison ADD COLUMN IF NOT EXISTS validity_till DATE",
+        "ALTER TABLE purchase_advance_requisition ADD COLUMN IF NOT EXISTS priority VARCHAR(20)",
+        "ALTER TABLE purchase_advance_requisition ADD COLUMN IF NOT EXISTS pay_by DATE",
     )
     for statement in statements:
         op.execute(statement)

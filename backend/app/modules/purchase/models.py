@@ -55,6 +55,7 @@ class PurchaseQuotationComparison(Base):
     id = Column(Integer, primary_key=True, index=True)
     comparison_no = Column(String(50), unique=True, nullable=True)
     comparison_date = Column(Date, nullable=True)
+    validity_till = Column(Date, nullable=True)
 
     vendors = Column(
         JSONB, nullable=False,
@@ -161,6 +162,8 @@ class PurchaseAdvanceRequisition(Base):
 
     purchase_order_no = Column(String(100), nullable=True)
     purchase_order_date = Column(Date, nullable=True)
+    priority = Column(String(20), nullable=True)
+    pay_by = Column(Date, nullable=True)
 
     purchase_order_value_before_gst = Column(
         Numeric(15, 2), nullable=False,

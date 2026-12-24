@@ -1,8 +1,14 @@
 export type ModuleId = 'hr' | 'gl' | 'ar' | 'inventory' | 'purchase' | 'bank' | 'create organization' | 'production'
 
+export type ModulePageInitialValues = {
+  fields: Record<string, string>
+  items: Array<Record<string, string>>
+}
+
 export type ModulePageSelection = {
   module: ModuleId
   page: string
+  purchaseOrderPrefill?: ModulePageInitialValues
 }
 
 export type ModulePageField = {

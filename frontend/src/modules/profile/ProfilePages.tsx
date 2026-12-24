@@ -112,7 +112,7 @@ const ProfilePage = () => {
     })
     setLookups((current) => ({ ...current, pincodes }))
     if (pincode) {
-      const input = formRef.current?.querySelector<HTMLSelectElement>(
+      const input = formRef.current?.querySelector<HTMLInputElement>(
         '[name="pinCode"]'
       )
       if (input) input.value = pincode
@@ -218,7 +218,25 @@ const ProfilePage = () => {
               <label className="form-label" htmlFor={`profile-${field.name}-${index}`}>
                 {field.label}
               </label>
-              {field.type === 'select' ? (
+              {field.type === 'select' && field.lookup === 'pincodes' ? (
+                <>
+                  <input
+                    className="form-control"
+                    id={`profile-${field.name}-${index}`}
+                    name={field.name}
+                    list={`profile-${field.name}-${index}-options`}
+                    required={field.required ?? true}
+                    defaultValue=""
+                  />
+                  <datalist id={`profile-${field.name}-${index}-options`}>
+                    {lookups.pincodes?.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </datalist>
+                </>
+              ) : field.type === 'select' ? (
                 <select
                   className="form-select"
                   id={`profile-${field.name}-${index}`}

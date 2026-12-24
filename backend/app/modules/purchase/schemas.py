@@ -116,6 +116,8 @@ class PurchaseOrderCreate(PurchaseBaseSchema):
 class PurchaseOrderUpdate(PurchaseBaseSchema):
     purchase_order_no: Optional[str] = None
     purchase_order_date: Optional[date] = None
+    priority: Optional[str] = None
+    pay_by: Optional[date] = None
     indent_no: Optional[str] = None
     indent_date: Optional[date] = None
     quotation_no: Optional[str] = None
@@ -151,6 +153,8 @@ class AdvanceRequisitionCreate(PurchaseBaseSchema):
     vendor_bank_details: Optional[dict[str, Any]] = None
     purchase_order_no: Optional[str] = None
     purchase_order_date: Optional[date] = None
+    priority: Optional[str] = None
+    pay_by: Optional[date] = None
     purchase_order_value_before_gst: Decimal = 0
     purchase_order_value_with_gst: Decimal = 0
     advance_requested_amount: Decimal

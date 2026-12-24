@@ -27,12 +27,13 @@ FIELDS: dict[str, set[str]] = {
         "vendorname", "streetNumber", "streetName", "city", "state", "country",
         "zipcode", "bankName", "accountNumber", "ifscCode",
         "purchaseOrderNumber", "purchaseOrderDate",
+        "priority", "payBy",
         "PurchaseOrderValueBeforeGST", "purchaseOrderValueAfterGST",
         "advanceRequestedAmount", "createdBy", "checkedBy", "approvedBy",
     },
     "quotation-comparisons": {
         "vendorname", "streetNumber", "streetName", "city", "state", "country",
-        "zipcode", "quotationNumber", "quotationDate", "item", "description",
+        "zipcode", "validityTill", "quotationNumber", "quotationDate", "item", "description",
         "quantity", "uom", "rate", "amount", "totalAmount", "deliveryterms",
         "paymentterms", "additionalTerms&Conditions",
     },
@@ -48,8 +49,8 @@ FIELDS: dict[str, set[str]] = {
 }
 
 DATE_FIELDS: dict[str, set[str]] = {
-    "advance-requisitions": {"purchaseOrderDate"},
-    "quotation-comparisons": {"quotationDate"},
+    "advance-requisitions": {"purchaseOrderDate", "payBy"},
+    "quotation-comparisons": {"quotationDate", "validityTill"},
     "orders": {"orderDate", "indentDate", "quotationDate"},
 }
 
@@ -184,6 +185,9 @@ def _validate_payload(form_type: str, payload: dict[str, Any]) -> dict[str, Any]
         email = values["email"]
         if email.count("@") != 1 or "." not in email.rsplit("@", 1)[-1]:
             raise PurchaseValidationError("email must be a valid email address")
+    if form_type == "advance-requisitions":
+        if values["priority"] not in {"Low", "Medium", "High"}:
+            raise PurchaseValidationError("priority is invalid")
     return values
 
 
@@ -537,6 +541,8 @@ class PurchaseService:
                 purchase_order_no=values["purchaseOrderNumber"],
                 purchase_order_id=int(purchase_order_id) if purchase_order_id else None,
                 purchase_order_date=_as_date(values["purchaseOrderDate"]),
+                priority=values["priority"],
+                pay_by=_as_date(values["payBy"]),
                 purchase_order_value_before_gst=_as_decimal(
                     values["PurchaseOrderValueBeforeGST"]
                 ),
@@ -569,6 +575,7 @@ class PurchaseService:
             record = PurchaseQuotationComparison(
                 comparison_no=_next_quotation_number(db),
                 comparison_date=_as_date(values["quotationDate"]),
+                validity_till=_as_date(values["validityTill"]),
                 vendors=vendors,
                 items=items,
                 total_amount=subtotal,
@@ -662,6 +669,8 @@ class PurchaseService:
                     raise PurchaseValidationError("purchaseOrderId is invalid")
                 record.purchase_order_id = int(values["purchaseOrderId"])
             record.purchase_order_date = _as_date(values["purchaseOrderDate"])
+            record.priority = values["priority"]
+            record.pay_by = _as_date(values["payBy"])
             record.purchase_order_value_before_gst = _as_decimal(
                 values["PurchaseOrderValueBeforeGST"]
             )
@@ -692,6 +701,7 @@ class PurchaseService:
                 }]
             record.comparison_no = values["quotationNumber"]
             record.comparison_date = _as_date(values["quotationDate"])
+            record.validity_till = _as_date(values["validityTill"])
             record.vendors = vendors
             record.items = items
             record.total_amount = subtotal
@@ -817,6 +827,8 @@ class PurchaseService:
                 "ifscCode": _json_value(record.vendor_bank_details, "ifscCode", "ifsc"),
                 "purchaseOrderNumber": record.purchase_order_no,
                 "purchaseOrderDate": str(record.purchase_order_date or ""),
+                "priority": record.priority,
+                "payBy": str(record.pay_by or ""),
                 "PurchaseOrderValueBeforeGST": str(record.purchase_order_value_before_gst or ""),
                 "purchaseOrderValueAfterGST": str(record.purchase_order_value_with_gst or ""),
                 "advanceRequestedAmount": str(record.advance_requested_amount or ""),
@@ -843,6 +855,7 @@ class PurchaseService:
                 "zipcode": _json_value(address, "zipcode", "pin"),
                 "quotationNumber": record.comparison_no,
                 "quotationDate": str(record.comparison_date or ""),
+                "validityTill": str(record.validity_till or ""),
                 "item": _json_value(item, "item", "item_name"),
                 "description": _json_value(item, "description"),
                 "quantity": _json_value(item, "quantity"),
@@ -885,6 +898,8 @@ class PurchaseService:
                 "rate": _json_value(item, "rate"),
                 "amount": _json_value(item, "amount"),
                 "totalAmount": str(record.grand_total or ""),
+                "purchaseOrderValueBeforeGST": str(record.total_amount or ""),
+                "purchaseOrderValueAfterGST": str(record.grand_total or ""),
                 "Deliveryterms": record.delivery_terms,
                 "Paymentterms": record.payment_terms,
                 "defaultTerms&Conditions": record.default_terms_conditions,

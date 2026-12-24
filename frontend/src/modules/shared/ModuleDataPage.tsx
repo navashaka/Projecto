@@ -46,7 +46,7 @@ import {
 } from '../moduleFormsApi'
 import ModulePageFrame from './ModulePageFrame'
 import { getProfiles } from '../profile/api'
-import type { ModuleId, ModulePageField } from '../types'
+import type { ModuleId, ModulePageField, ModulePageInitialValues } from '../types'
 
 type ModuleDataPageProps = {
   module: ModuleId
@@ -61,6 +61,8 @@ type ModuleDataPageProps = {
   onSave?: (values: Record<string, string>) => Promise<unknown>
   embedded?: boolean
   onFieldChange?: (fieldName: string, value: string) => void
+  initialValues?: ModulePageInitialValues
+  onCreatePurchaseOrder?: (values: ModulePageInitialValues) => void
 }
 type PageRecord = {
   id: string
@@ -75,6 +77,7 @@ type BudgetRow = {
 
 type DynamicRow = {
   id: string
+  values?: Record<string, string>
   quantity?: string
   rate?: string
   gstrate?: string
@@ -291,6 +294,8 @@ export const ModuleDataPage = ({
   onSave,
   embedded = false,
   onFieldChange,
+  initialValues,
+  onCreatePurchaseOrder,
 }: ModuleDataPageProps) => {
   const [records, setRecords] = useState<PageRecord[]>([])
   const [isSaving, setIsSaving] = useState(false)
@@ -305,9 +310,11 @@ export const ModuleDataPage = ({
   const [healthInsuranceMembers, setHealthInsuranceMembers] = useState<HealthInsuranceMember[]>([
     { id: crypto.randomUUID(), documentName: '' }
   ])
-  const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>([
-    { id: crypto.randomUUID() }
-  ])
+  const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>(() =>
+    initialValues?.items.length
+      ? initialValues.items.map((values) => ({ id: crypto.randomUUID(), values }))
+      : [{ id: crypto.randomUUID() }]
+  )
   const [secondaryInventoryItemRows, setSecondaryInventoryItemRows] = useState<DynamicRow[]>([
     { id: crypto.randomUUID() }
   ])
@@ -952,8 +959,10 @@ export const ModuleDataPage = ({
       const values: Record<string, string> = {
         purchaseOrderId: id,
         purchaseOrderDate: payload.orderDate ?? '',
-        PurchaseOrderValueBeforeGST: payload.totalAmount ?? '',
-        purchaseOrderValueAfterGST: payload.grandTotal ?? '',
+        PurchaseOrderValueBeforeGST:
+          payload.purchaseOrderValueBeforeGST ?? payload.totalAmount ?? '',
+        purchaseOrderValueAfterGST:
+          payload.purchaseOrderValueAfterGST ?? payload.grandTotal ?? '',
         vendorname: payload.vendorname ?? '',
         streetNumber: payload.streetNumber ?? '',
         streetName: payload.streetName ?? '',
@@ -1175,9 +1184,34 @@ export const ModuleDataPage = ({
   }
 
 const getInputForRow = (rowId: string, fieldName: string) =>
-  formRef.current?.querySelector<HTMLInputElement>(
+  formRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>(
     `[name="inventoryItem_${rowId}_${fieldName}"]`
   )
+
+  useEffect(() => {
+    if (!initialValues) return
+
+    fieldsRef.current.forEach((field) => {
+      const input = formInput(field.name)
+      const value = initialValues.fields[field.name]
+      if (input instanceof HTMLSelectElement && value !== undefined) {
+        input.value = value
+      }
+    })
+
+    inventoryItemRows.forEach((row, index) => {
+      const values = initialValues.items[index]
+      if (!values) return
+      itemFieldsRef.current.forEach((field) => {
+        const input = getInputForRow(row.id, field.name)
+        const value = values[field.name]
+        if (input instanceof HTMLSelectElement && value !== undefined) {
+          input.value = value
+        }
+      })
+    })
+  }, [initialValues, inventoryItemRows, lookupOptions])
+
   const calculateFormValues = (
     form: HTMLFormElement,
     aggregateQuotationTotals = false
@@ -1254,6 +1288,8 @@ const getInputForRow = (rowId: string, fieldName: string) =>
   ) => {
     const inputId = `${sectionName}-${rowId}-${field.name}`
     const inputName = `${sectionName}_${rowId}_${field.name}`
+    const initialValue =
+      inventoryItemRows.find((row) => row.id === rowId)?.values?.[field.name] ?? ''
 
     return (
       <div className="col-md-6" key={inputId}>
@@ -1261,7 +1297,29 @@ const getInputForRow = (rowId: string, fieldName: string) =>
           {field.label}
         </label>
 
-        {field.type === 'select' ? (
+        {field.type === 'select' &&
+        field.lookup === 'pincodes' ? (
+          <>
+            <input
+              className="form-control"
+              id={inputId}
+              name={inputName}
+              list={`${inputId}-options`}
+              required={field.required ?? !isCandidateEnquiry}
+              readOnly={field.readOnly}
+              defaultValue={initialValue || field.defaultValue}
+            />
+            <datalist id={`${inputId}-options`}>
+              {(lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup])?.map(
+                (option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                )
+              )}
+            </datalist>
+          </>
+        ) : field.type === 'select' ? (
           <select
             className="form-select"
             id={inputId}
@@ -1269,7 +1327,11 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             required={field.required ?? !isCandidateEnquiry}
             disabled={field.readOnly}
             value={isIndentPage && field.name === 'item' ? indentItemSelections[rowId] ?? '' : undefined}
-            defaultValue={isIndentPage && field.name === 'item' ? undefined : ''}
+            defaultValue={
+              isIndentPage && field.name === 'item'
+                ? undefined
+                : initialValue
+            }
             onChange={(event) => {
               const kind = geoKind(field)
               const countryField =
@@ -1528,7 +1590,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             defaultValue={
               field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
                 ? String(rowIndex + 1)
-                : field.defaultValue
+                : initialValue || field.defaultValue
             }
             rows={3}
           />
@@ -1543,7 +1605,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             defaultValue={
               field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
                 ? String(rowIndex + 1)
-                : field.defaultValue
+                : initialValue || field.defaultValue
             }
             onChange={(e) => {
               const form = e.currentTarget.form
@@ -2442,7 +2504,8 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                     'city',
                     'state',
                     'country',
-                    'zipcode'
+                    'zipcode',
+                    'validityTill'
                   ]) {
                     values[fieldName] =
                       formData.get(
@@ -2702,7 +2765,10 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                     key={field.name}
                     type="hidden"
                     name={field.name}
-                    defaultValue={field.defaultValue}
+                    defaultValue={
+                      initialValues?.fields[field.name] ??
+                      field.defaultValue
+                    }
                   />
                 )
               }
@@ -2985,14 +3051,98 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       {field.label}
                     </label>
 
-                    {field.type === 'select' ? (
+                    {field.type === 'select' && field.lookup === 'pincodes' ? (
+                      <>
+                        <input
+                          className="form-control"
+                          id={`${fieldIdPrefix}-${field.name}-${index}`}
+                          name={field.name}
+                          list={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                          required={field.required ?? !isCandidateEnquiry}
+                          readOnly={field.readOnly}
+                          defaultValue={
+                            initialValues?.fields[field.name] ??
+                            field.defaultValue
+                          }
+                          onChange={(event) => {
+                            const value = event.currentTarget.value
+                            setConditionalValues((current) =>
+                              normalizeConditionalValues(fields, {
+                                ...current,
+                                [field.name]: value
+                              }, lookupOptions)
+                            )
+                            onFieldChange?.(field.name, value)
+                          }}
+                        />
+                        <datalist
+                          id={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                        >
+                          {(lookupOptions[`field:${field.name}`] ??
+                            lookupOptions[field.lookup ?? ''])?.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label}
+                              </option>
+                            ))}
+                        </datalist>
+                      </>
+                    ) : field.type === 'select' &&
+                      module === 'purchase' &&
+                      title === 'Purchase Order' &&
+                      field.name === 'quotationNumber' ? (
+                      <>
+                        <input
+                          className="form-control"
+                          id={`${fieldIdPrefix}-${field.name}-${index}`}
+                          name={field.name}
+                          list={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                          required={field.required ?? !isCandidateEnquiry}
+                          readOnly={field.readOnly}
+                          defaultValue={
+                            initialValues?.fields[field.name] ?? ''
+                          }
+                          onChange={async (event) => {
+                            const value = event.currentTarget.value
+                            const quotation = (
+                              await getPurchaseRecords('quotation-comparisons')
+                            ).find(
+                              (record) =>
+                                String(record.id) === value ||
+                                String(record.payload.quotationNumber ?? '') === value
+                            )
+                            const dateInput = formInput('quotationDate')
+                            if (dateInput && quotation) {
+                              const quotationDate =
+                                quotation.payload.quotationDate
+                              dateInput.value =
+                                typeof quotationDate === 'string'
+                                  ? quotationDate.slice(0, 10)
+                                  : String(quotationDate ?? '')
+                            }
+                            onFieldChange?.(field.name, value)
+                          }}
+                        />
+                        <datalist
+                          id={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                        >
+                          {(lookupOptions[`field:${field.name}`] ??
+                            lookupOptions[field.lookup ?? ''])?.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label}
+                              </option>
+                            ))}
+                        </datalist>
+                      </>
+                    ) : field.type === 'select' ? (
                       <select
                         className="form-select"
                         id={`${fieldIdPrefix}-${field.name}-${index}`}
                         name={field.name}
                         required={field.required ?? !isCandidateEnquiry}
                         disabled={field.readOnly}
-                        defaultValue=""
+                        defaultValue={
+                          initialValues?.fields[field.name] ?? ''
+                        }
                         onMouseEnter={async (event) => {
                           if (!field.copyOnHover) return
                           const value = event.currentTarget.value
@@ -3210,7 +3360,10 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                         type={field.type ?? 'text'}
                         required={field.required ?? !isCandidateEnquiry}
                           readOnly={field.readOnly || (module === 'gl' && (title === 'Create HSN' || title === 'Create SAC') && field.name === 'igstRate')}
-                          defaultValue={field.defaultValue}
+                          defaultValue={
+                            initialValues?.fields[field.name] ??
+                            field.defaultValue
+                          }
                         onMouseEnter={async (event) => {
                           if (!field.copyOnHover) return
                           const value = event.currentTarget.value
@@ -3374,6 +3527,33 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
         {itemAddLabel}
       </button>
     </div>
+    {onCreatePurchaseOrder && (
+      <div className="col-12">
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            const fields = Object.fromEntries(
+              fieldsRef.current.map((field) => [
+                field.name,
+                formInput(field.name)?.value ?? ''
+              ])
+            )
+            const items = inventoryItemRows.map((row) =>
+              Object.fromEntries(
+                itemFieldsRef.current.map((field) => [
+                  field.name,
+                  getInputForRow(row.id, field.name)?.value ?? ''
+                ])
+              )
+            )
+            onCreatePurchaseOrder({ fields, items })
+          }}
+        >
+          Create PO
+        </button>
+      </div>
+    )}
   </Fragment>
 )}
             {fields.filter((field) => field.afterItems).map((field, index) => (
@@ -3381,7 +3561,29 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                 <label className="form-label" htmlFor={`${fieldIdPrefix}-${field.name}-after-items`}>
                   {field.label}
                 </label>
-                {field.type === 'select' ? (
+                {field.type === 'select' && field.lookup === 'pincodes' ? (
+                  <>
+                    <input
+                      className="form-control"
+                      id={`${fieldIdPrefix}-${field.name}-after-items`}
+                      name={field.name}
+                      list={`${fieldIdPrefix}-${field.name}-after-items-options`}
+                      required={field.required ?? !isCandidateEnquiry}
+                      readOnly={field.readOnly}
+                      defaultValue={field.defaultValue}
+                    />
+                    <datalist
+                      id={`${fieldIdPrefix}-${field.name}-after-items-options`}
+                    >
+                      {(lookupOptions[`field:${field.name}`] ??
+                        lookupOptions[field.lookup])?.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                    </datalist>
+                  </>
+                ) : field.type === 'select' ? (
                   <select
                     className="form-select"
                     id={`${fieldIdPrefix}-${field.name}-after-items`}
@@ -3406,7 +3608,10 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                     type={field.type ?? 'text'}
                     required={field.required ?? !isCandidateEnquiry}
                     readOnly={field.readOnly}
-                    defaultValue={field.defaultValue}
+                    defaultValue={
+                      initialValues?.fields[field.name] ??
+                      field.defaultValue
+                    }
                   />
                 )}
               </div>
@@ -3666,6 +3871,24 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       )}
                       {canEditRecords && (
                         <td>
+                          {module === 'purchase' &&
+                            title === 'Quotation Comparison' &&
+                            onCreatePurchaseOrder && (
+                              <button
+                                className="btn btn-sm btn-outline-primary"
+                                type="button"
+                                onClick={() =>
+                                  onCreatePurchaseOrder({
+                                    fields: record.values,
+                                    items: Array.isArray(record.data?.items)
+                                      ? record.data.items as Array<Record<string, string>>
+                                      : []
+                                  })
+                                }
+                              >
+                                Copy to Purchase Order
+                              </button>
+                            )}
                           <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>
                             Edit
                           </button>

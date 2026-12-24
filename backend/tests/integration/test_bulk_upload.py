@@ -1113,6 +1113,8 @@ def test_advance_requisition_without_bank_details_field_persists(
         "ifscCode": "TEST0001",
         "purchaseOrderNumber": "PO-ADV-1",
         "purchaseOrderDate": "2026-12-22",
+        "priority": "High",
+        "payBy": "2026-12-30",
         "PurchaseOrderValueBeforeGST": "100",
         "purchaseOrderValueAfterGST": "118",
         "advanceRequestedAmount": "10",
@@ -1131,6 +1133,8 @@ def test_advance_requisition_without_bank_details_field_persists(
         record = db.scalar(select(PurchaseAdvanceRequisition))
         assert record is not None
         assert record.vendor_bank_details["bankName"] == "Test Bank"
+        assert record.priority == "High"
+        assert str(record.pay_by) == "2026-12-30"
 
 
 def test_each_purchase_template_persists_through_bulk_upload(client_and_session) -> None:
@@ -1176,6 +1180,8 @@ def test_each_purchase_template_persists_through_bulk_upload(client_and_session)
                 **bank,
                 "purchaseOrderNumber": "PO-ADV-1",
                 "purchaseOrderDate": "2026-12-01",
+                "priority": "Medium",
+                "payBy": "2026-12-10",
                 "PurchaseOrderValueBeforeGST": "100",
                 "purchaseOrderValueAfterGST": "118",
                 "advanceRequestedAmount": "10",
@@ -1192,6 +1198,7 @@ def test_each_purchase_template_persists_through_bulk_upload(client_and_session)
                 **address,
                 "quotationNumber": "QUO-1",
                 "quotationDate": "2026-12-01",
+                "validityTill": "2026-12-10",
                 "item": "Item A",
                 "description": "Test item",
                 "quantity": "2",

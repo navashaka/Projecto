@@ -1,5 +1,6 @@
 import ModuleDataPage from '../../shared/ModuleDataPage'
 import { useAppStore } from '../../../store'
+import type { ModulePageInitialValues, ModulePageSelection } from '../../types'
 
 const quotationDateDefault = (() => {
   const now = new Date()
@@ -55,6 +56,8 @@ export const AdvanceRequisitionPage = () => {
     { name: 'purchaseOrderNumber', label: 'Purchase Order Number', type: 'select', lookup: 'purchase-orders' },
     { name: 'purchaseOrderId', label: 'Purchase Order ID', hidden: true },
     { name: 'purchaseOrderDate', label: 'Purchase Order Date', type: 'date' },
+    { name: 'priority', label: 'Priority', type: 'select', options: ['Low', 'Medium', 'High'] },
+    { name: 'payBy', label: 'Pay By', type: 'date' },
     { name: 'PurchaseOrderValueBeforeGST', label: 'Purchase Order Value Before GST', type: 'number' },
     { name: 'purchaseOrderValueAfterGST', label: 'Purchase Order Value After GST', type: 'number' },
     { name: 'advanceRequestedAmount', label: 'Advance Requested Amount', type: 'number' },
@@ -68,7 +71,12 @@ export const AdvanceRequisitionPage = () => {
   ]} />
 }
 
-export const QuotationComparisonPage = () => (
+type PurchasePageProps = {
+  onSelectPage?: (selection: ModulePageSelection) => void
+  initialValues?: ModulePageInitialValues
+}
+
+export const QuotationComparisonPage = ({ onSelectPage }: PurchasePageProps) => (
   <ModuleDataPage module="purchase" title="Quotation Comparison" fields={[
     { name: 'quotationNumber', label: 'Quotation Number', readOnly: true, required: false },
     { name: 'quotationDate', label: 'Quotation date', type: 'date', defaultValue: quotationDateDefault },
@@ -84,6 +92,7 @@ export const QuotationComparisonPage = () => (
     { name: 'state', label: 'State', type: 'select', lookup: 'states' },
     { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
     { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes' },
+    { name: 'validityTill', label: 'Validity Till', type: 'date' },
     { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
     { name: 'description', label: 'Description' },
     { name: 'quantity', label: 'Quantity', type: 'number' },
@@ -93,10 +102,46 @@ export const QuotationComparisonPage = () => (
     { name: 'amount', label: 'Amount', type: 'number', readOnly: true },
     { name: 'tax', label: 'Tax', type: 'number', readOnly: true },
     { name: 'totalAmount', label: 'Total', type: 'number', readOnly: true },
-  ]} itemSectionTitle="Item Details" itemAddLabel="+ Add Vendor" />
+  ]} itemSectionTitle="Item Details" itemAddLabel="+ Add Vendor"
+    onCreatePurchaseOrder={(values) => {
+      const vendor = values.items[0] ?? {}
+      onSelectPage?.({
+        module: 'purchase',
+        page: 'purchase-order',
+        purchaseOrderPrefill: {
+          fields: {
+            quotationNumber: values.fields.quotationNumber ?? '',
+            quotationDate: values.fields.quotationDate ?? '',
+            Deliveryterms: values.fields.deliveryterms ?? '',
+            Paymentterms: values.fields.paymentterms ?? '',
+            'additionalTerms&Conditions':
+              values.fields['additionalTerms&Conditions'] ?? '',
+            vendorname: vendor.vendorname ?? '',
+            streetNumber: vendor.streetNumber ?? '',
+            streetName: vendor.streetName ?? '',
+            city: vendor.city ?? '',
+            state: vendor.state ?? '',
+            country: vendor.country ?? '',
+            zipcode: vendor.zipcode ?? ''
+          },
+          items: values.items.map((item) => ({
+            item: item.item ?? '',
+            description: item.description ?? '',
+            quantity: item.quantity ?? '',
+            uom: item.uom ?? '',
+            rate: item.rate ?? '',
+            gstRate: item.gstRate ?? '',
+            amount: item.amount ?? '',
+            tax: item.tax ?? '',
+            totalAmount: item.totalAmount ?? ''
+          }))
+        }
+      })
+    }}
+  />
 )
 
-export const PurchaseOrderPage = () => (
+export const PurchaseOrderPage = ({ initialValues }: PurchasePageProps) => (
   <ModuleDataPage module="purchase" title="Purchase Order" fields={[
     { name: 'orderNumber', label: 'Order number', readOnly: true, required: false },
     { name: 'orderDate', label: 'Order date', type: 'date', readOnly: true, defaultValue: purchaseDateDefault },
@@ -135,5 +180,5 @@ export const PurchaseOrderPage = () => (
     { name: 'amount', label: 'Amount', type: 'number', readOnly: true },
     { name: 'tax', label: 'Tax', type: 'number', readOnly: true },
     { name: 'totalAmount', label: 'Total', type: 'number', readOnly: true },
-  ]} />
+  ]} initialValues={initialValues} />
 )
