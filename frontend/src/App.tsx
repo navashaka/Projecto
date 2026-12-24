@@ -6,8 +6,14 @@ import MainContent from './components/layout/MainContent'
 import RightSidebar from './components/layout/RightSidebar'
 import Footer from './components/layout/Footer'
 import type { ModuleId, ModulePageSelection } from './modules/types'
+import LoginPage from './components/auth/LoginPage'
+import BasicRegistration from './components/auth/BasicRegistration'
+import { useAppStore } from './store'
 
 function App() {
+  const isAuthenticated = useAppStore((state) => state.isAuthenticated)
+  const login = useAppStore((state) => state.login)
+  const [showRegistration, setShowRegistration] = useState(false)
   const [selectedPage, setSelectedPage] =
     useState<ModulePageSelection | null>(null)
 
@@ -20,6 +26,23 @@ function App() {
       )
     }
   }, [])
+
+  if (!isAuthenticated) {
+    if (showRegistration) {
+      return (
+        <BasicRegistration
+          onBack={() => setShowRegistration(false)}
+        />
+      )
+    }
+
+    return (
+      <LoginPage
+        onLogin={login}
+        onRegister={() => setShowRegistration(true)}
+      />
+    )
+  }
 
   const openTemplateTools = (module: ModuleId) => {
     setSelectedPage({ module, page: 'template-upload-download' })

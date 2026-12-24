@@ -4,8 +4,10 @@ import hashlib
 import hmac
 import secrets
 
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.models.basic_registration import BasicRegistration
 from app.models.user import User
 from app.schemas.auth import UserRole
 
@@ -48,6 +50,8 @@ def create_user(
     name: str,
     password: str,
     role: UserRole,
+    pan_number: str | None = None,
+    aadhaar_number: str | None = None,
 ) -> User:
     """Provision an account without exposing a public self-registration endpoint."""
     normalized_email = email.strip().casefold()
@@ -66,6 +70,8 @@ def create_user(
         name=normalized_name,
         role=role,
         password_hash=_hash_password(password, secrets.token_bytes(_SALT_BYTES)),
+        pan_number=pan_number,
+        aadhaar_number=aadhaar_number,
     )
     db.add(user)
     db.commit()
@@ -73,25 +79,98 @@ def create_user(
     return user
 
 
+def create_basic_registration(
+    db: Session,
+    *,
+    organization_name: str,
+    authorized_person: str,
+    email: str,
+    mobile_number: str,
+    password: str,
+    organization_pan: str,
+) -> BasicRegistration:
+    normalized_username = organization_name.strip().casefold()
+    normalized_organization_name = organization_name.strip()
+    normalized_authorized_person = authorized_person.strip()
+    normalized_email = email.strip().casefold()
+    normalized_mobile_number = mobile_number.strip()
+    if not normalized_username or not normalized_authorized_person or not normalized_email:
+        raise ValueError("Organization name, authorized person, and email are required")
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters")
+
+    existing_registration = (
+        db.query(BasicRegistration)
+        .filter(
+            or_(
+                BasicRegistration.username == normalized_username,
+                func.lower(BasicRegistration.organization_name)
+                == normalized_username,
+                BasicRegistration.email == normalized_email,
+            )
+        )
+        .first()
+    )
+    existing_user = (
+        db.query(User)
+        .filter(
+            or_(
+                func.lower(User.name) == normalized_username,
+                User.email == normalized_email,
+            )
+        )
+        .first()
+    )
+    if existing_registration or existing_user:
+        raise ValueError("That username or email is already registered")
+
+    registration = BasicRegistration(
+        username=normalized_username,
+        organization_name=normalized_organization_name,
+        authorized_person=normalized_authorized_person,
+        mobile_number=normalized_mobile_number,
+        email=normalized_email,
+        password_hash=_hash_password(password, secrets.token_bytes(_SALT_BYTES)),
+        pan_number=organization_pan.strip().upper(),
+        aadhaar_number=None,
+    )
+    db.add(registration)
+    db.flush()
+    return registration
+
+
 def authenticate_user(
     db: Session,
     *,
-    email: str,
-    name: str,
+    username: str,
     password: str,
-    role: UserRole,
-) -> User | None:
-    normalized_email = email.strip().casefold()
-    normalized_name = name.strip().casefold()
-    user = db.query(User).filter(User.email == normalized_email).first()
-    if user is None:
-        return None
-
-    password_matches = _verify_password(password, user.password_hash)
-    identity_matches = (
-        user.name.strip().casefold() == normalized_name
-        and user.role == role
+) -> BasicRegistration | User | None:
+    normalized_username = username.strip().casefold()
+    registration = (
+        db.query(BasicRegistration)
+        .filter(
+            or_(
+                func.lower(BasicRegistration.username) == normalized_username,
+                func.lower(BasicRegistration.organization_name)
+                == normalized_username,
+            )
+        )
+        .first()
     )
-    if not password_matches or not identity_matches:
+    if registration is not None:
+        return registration if _verify_password(password, registration.password_hash) else None
+
+    # Keep accounts created before BasicRegistration available by username or email.
+    user = (
+        db.query(User)
+        .filter(
+            or_(
+                User.email == normalized_username,
+                func.lower(User.name) == normalized_username,
+            )
+        )
+        .first()
+    )
+    if user is None or not _verify_password(password, user.password_hash):
         return None
     return user

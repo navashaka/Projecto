@@ -1,9 +1,10 @@
 import axios, { type AxiosResponse } from 'axios'
-import type { UserRole, UserSession } from '../store'
+import type { UserSession } from '../store'
 
-const apiUrl = import.meta.env.VITE_API_URL
+const configuredApiUrl = import.meta.env.VITE_API_URL
   ?? import.meta.env.VITE_API_BASE_URL
   ?? 'http://localhost:8000'
+const apiUrl = import.meta.env.DEV ? '' : configuredApiUrl
 
 const apiClient = axios.create({
   baseURL: apiUrl,
@@ -309,10 +310,8 @@ export const createAttendanceRecord = async (
   )
 
 export type LoginCredentials = {
-  email: string
-  name: string
+  username: string
   password: string
-  role: UserRole
 }
 
 export const loginUser = async (
@@ -326,15 +325,27 @@ export const loginUser = async (
   )
 }
 
+export type RegistrationDetails = {
+  organization_name: string
+  organization_pan: string
+  authorized_person: string
+  email: string
+  mobile_number: string
+  password: string
+}
+
+export type RegistrationResponse = {
+  message: string
+}
+
 export const registerUser = async (
-  payload: Record<string, unknown>,
-  dispatch?: (action: ApiDispatchAction<{ message?: string }>) => void
+  payload: RegistrationDetails,
+  dispatch?: (action: ApiDispatchAction<AxiosResponse<RegistrationResponse>>) => void
 ) => {
   return dispatchRequest(
     'REGISTER_USER',
     () => apiClient
-      .post('/api/auth/register', payload)
-      .then((response) => response.data),
+      .post<RegistrationResponse>('/api/v1/auth/register', payload),
     dispatch
   )
 }

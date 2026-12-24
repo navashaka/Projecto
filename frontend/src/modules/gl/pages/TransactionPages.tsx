@@ -605,51 +605,6 @@ const GLTransactionPage = ({ kind, title }: GLTransactionPageProps) => {
         </div>
       </form>
 
-      <div className="table-responsive">
-        <table className="table table-striped align-middle">
-          <thead><tr>{listColumns.map((column) => <th key={column}>{column}</th>)}<th>Actions</th></tr></thead>
-          <tbody>
-            {records.length === 0 ? (
-              <tr><td className="text-center text-muted py-4" colSpan={listColumns.length + 1}>{isLoading ? `Loading ${title} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
-            ) : records.map((record) => (
-              <tr key={record.id}>
-                {kind === 'contra' && (
-                  <>
-                    <td>{bankCashAccounts.find((account) => account.id === record.bank_cash_account_1)?.label ?? asText(record.bank_cash_account_1)}</td>
-                    <td>{bankCashAccounts.find((account) => account.id === record.bank_cash_account_2)?.label ?? asText(record.bank_cash_account_2)}</td>
-                    <td>{formatMoney(record.debit_amount)}</td>
-                    <td>{formatMoney(record.credit_amount)}</td>
-                    <td>{formatMoney(record.total)}</td>
-                  </>
-                )}
-                {kind === 'journal' && (
-                  <>
-                    <td>{asText(record.date)}</td>
-                    <td>{Array.isArray(record.items) ? record.items.length : 0}</td>
-                    <td>{formatMoney(record.total)}</td>
-                    <td>{formatMoney(record.total)}</td>
-                  </>
-                )}
-                {(kind === 'credit-note' || kind === 'debit-note') && (
-                  <>
-                    <td>{asText(record[kind === 'credit-note' ? 'credit_note_number' : 'debit_note_number'])}</td>
-                    <td>{asText(record.date)}</td>
-                    <td>{asText(record.party_name)}</td>
-                    <td>{record.inventory_related ? 'Yes' : 'No'}</td>
-                    <td>{formatMoney(record.total)}</td>
-                  </>
-                )}
-                <td>
-                  <button className="btn btn-sm btn-outline-secondary" type="button" onClick={() => setViewRecord(record)}>View</button>
-                  <button className="btn btn-sm btn-outline-primary ms-2" type="button" disabled={isSaving} onClick={() => void editRecord(record)}>Edit</button>
-                  <button className="btn btn-sm btn-outline-danger ms-2" type="button" disabled={isSaving} onClick={() => void deleteRecord(record)}>Delete</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
       {viewRecord && (
         <div className="modal d-block" role="dialog" aria-modal="true" aria-labelledby="gl-transaction-view-title" style={{ background: 'rgba(0,0,0,0.45)' }}>
           <div className="modal-dialog modal-lg modal-dialog-scrollable">

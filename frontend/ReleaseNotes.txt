@@ -1,0 +1,9 @@
+Project O Frontend:
+-------------------
+Version: 0.1.0 Dec 19, 2026
+-----------------------------
+Added :
+- Added the Candidate Enquiry email action using EmailJS.
+Updated :
+- Rightside bar tools calculator,Calander moved to Navigation bar Tools.
+- Login page now opens Profile when Register is selected.

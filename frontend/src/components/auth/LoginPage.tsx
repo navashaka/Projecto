@@ -1,17 +1,15 @@
 import { useState, type FormEvent } from 'react'
 import axios from 'axios'
-import type { UserRole, UserSession } from '../../store'
+import type { UserSession } from '../../store'
 import { loginUser, type LoginCredentials } from '../../actions/dbActions'
 
 type LoginPageProps = {
   onLogin: (user: UserSession) => void
-  onRegister: () => void
+  onRegister?: () => void
 }
 
 const LoginPage = ({ onLogin, onRegister }: LoginPageProps) => {
-  const [email, setEmail] = useState('')
-  const [name, setName] = useState('')
-  const [role, setRole] = useState<UserRole>('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -23,10 +21,8 @@ const LoginPage = ({ onLogin, onRegister }: LoginPageProps) => {
 
     try {
       const response = await loginUser({
-        email: email.trim(),
-        name: name.trim(),
-        password,
-        role
+        username: username.trim(),
+        password
       } satisfies LoginCredentials)
       const user = response.data
 
@@ -74,45 +70,17 @@ const LoginPage = ({ onLogin, onRegister }: LoginPageProps) => {
             onSubmit={handleSubmit}
           >
             <div className="col-12">
-              <label className="form-label">Email</label>
+              <label className="form-label" htmlFor="login-username">Username / organization name</label>
               <input
-                type="email"
-                className="form-control"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                autoComplete="email"
-                required
-              />
-            </div>
-
-            <div className="col-12">
-              <label className="form-label" htmlFor="login-name">Name</label>
-              <input
-                id="login-name"
+                id="login-username"
                 type="text"
                 className="form-control"
-                placeholder="Your name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                autoComplete="name"
+                placeholder="Enter your username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                autoComplete="username"
                 required
               />
-            </div>
-
-            <div className="col-12">
-              <label className="form-label" htmlFor="login-role">Role</label>
-              <select
-                id="login-role"
-                className="form-select"
-                value={role}
-                onChange={(event) => setRole(event.target.value as UserRole)}
-                required
-              >
-                <option value="admin">Admin</option>
-                <option value="customer">Customer</option>
-                <option value="employee">Employee</option>
-              </select>
             </div>
 
             <div className="col-12">
@@ -142,12 +110,14 @@ const LoginPage = ({ onLogin, onRegister }: LoginPageProps) => {
             </div>
           </form>
 
-          <p className="text-center text-muted mt-4 mb-0">
-            Don&apos;t have an account?{' '}
-            <button type="button" className="btn btn-link p-0 align-baseline" onClick={onRegister}>
-              Register here
-            </button>
-          </p>
+          {onRegister && (
+            <p className="text-center text-muted mt-4 mb-0">
+              Don&apos;t have an account?{' '}
+              <button type="button" className="btn btn-link p-0 align-baseline" onClick={onRegister}>
+                Register here
+              </button>
+            </p>
+          )}
         </div>
       </div>
     </div>

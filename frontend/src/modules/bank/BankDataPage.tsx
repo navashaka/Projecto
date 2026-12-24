@@ -23,7 +23,46 @@ type BankDataPageProps = {
   title: string
   fields: ModulePageField[]
   embedded?: boolean
+  viewOnly?: boolean
+  selectedPassbook?: BankRecord | null
+  onPassbookAction?: (action: 'payable' | 'receivable', record: BankRecord) => void
 }
+
+const samplePassbookEntries: Record<string, unknown>[] = [
+  {
+    bank_name: 'State Bank of India',
+    transaction_date: '2026-12-01',
+    bank_date: '2026-12-01',
+    reference_number: 'DEMO-BANK-001',
+    description: 'Sample supplier payment',
+    debit_amount: 12500,
+    credit_amount: 0,
+    balance_amount: 87500,
+    is_reconciled: false
+  },
+  {
+    bank_name: 'HDFC Bank',
+    transaction_date: '2026-12-02',
+    bank_date: '2026-12-02',
+    reference_number: 'DEMO-BANK-002',
+    description: 'Sample customer receipt',
+    debit_amount: 0,
+    credit_amount: 22000,
+    balance_amount: 122000,
+    is_reconciled: false
+  },
+  {
+    bank_name: 'ICICI Bank',
+    transaction_date: '2026-12-03',
+    bank_date: '2026-12-03',
+    reference_number: 'DEMO-BANK-003',
+    description: 'Sample utility payment',
+    debit_amount: 3800,
+    credit_amount: 0,
+    balance_amount: 96200,
+    is_reconciled: false
+  }
+]
 
 const fieldMappings: Partial<Record<BankResource, Record<string, string>>> = {
   passbooks: {
@@ -85,7 +124,10 @@ const BankDataPage = ({
   resource,
   title,
   fields,
-  embedded = false
+  embedded = false,
+  viewOnly = false,
+  selectedPassbook,
+  onPassbookAction
 }: BankDataPageProps) => {
   const [records, setRecords] = useState<BankFormRecord[]>([])
   const [passbooks, setPassbooks] = useState<BankRecord[]>([])
@@ -94,6 +136,7 @@ const BankDataPage = ({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [isLoadingSamples, setIsLoadingSamples] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
 
   const isBankNameSelect = resource === 'books' || resource === 'reconciliations'
@@ -210,7 +253,7 @@ const BankDataPage = ({
       window.removeEventListener('bank-passbooks-updated', refreshPassbookOptions)
     }
   }, [mapRecord, needsPassbookSelect, resource, title])
-  const fillForm = (values: Record<string, string>) => {
+  const fillForm = useCallback((values: Record<string, string>) => {
     const form = formRef.current
     if (!form) return
     fields.forEach((field) => {
@@ -221,30 +264,68 @@ const BankDataPage = ({
         input.value = values[field.name] ?? ''
       }
     })
-  }
+  }, [fields])
 
-  const editRecord = async (record: BankFormRecord) => {
+  useEffect(() => {
+    if (!selectedPassbook || (resource !== 'receipts' && resource !== 'payments')) {
+      return
+    }
+
+    const transactionDate = String(
+      selectedPassbook.bank_date ?? selectedPassbook.transaction_date ?? ''
+    ).slice(0, 10)
+    const isPayment = resource === 'payments'
+    const amount = String(
+      isPayment
+        ? selectedPassbook.debit_amount ?? ''
+        : selectedPassbook.credit_amount ?? ''
+    )
+    const values: Record<string, string> = {
+      bankPassbookId: String(selectedPassbook.id),
+      bankDate: transactionDate,
+      description: String(selectedPassbook.description ?? '')
+    }
+
+    if (isPayment) {
+      values.paymentVoucherDate = transactionDate
+      values.debitAmount = amount
+      values.totalBankAmount = amount
+    } else {
+      values.receiptVoucherDate = transactionDate
+      values.creditAmount = amount
+      values.totalBankAmount = amount
+    }
+
+    fillForm(values)
+  }, [fillForm, resource, selectedPassbook])
+
+  const loadSamplePassbookEntries = async () => {
+    setIsLoadingSamples(true)
     setError('')
     setSuccess('')
     try {
-      const [fullRecord, lines] = await Promise.all([
-        getBankRecord(resource, record.id),
-        itemResource(resource)
-          ? getBankRecords(itemResource(resource)!)
-          : Promise.resolve([])
-      ])
-      const item = lines.find(
-        (line) => Number(line[itemParentField(resource)!]) === record.id
+      const current = await getBankRecords('passbooks')
+      const existingReferences = new Set(
+        current.map((record) => String(record.reference_number ?? ''))
       )
-      const mappedRecord = mapRecord(fullRecord, item, records.indexOf(record))
-      fillForm(mappedRecord.values)
-      setEditingId(record.id)
-    } catch (editError) {
+      for (const sample of samplePassbookEntries) {
+        if (!existingReferences.has(String(sample.reference_number))) {
+          await createBankRecord('passbooks', sample)
+        }
+      }
+
+      const refreshed = await getBankRecords('passbooks')
+      setRecords(refreshed.map((record, index) => mapRecord(record, undefined, index)))
+      window.dispatchEvent(new Event('bank-passbooks-updated'))
+      setSuccess('Sample bank transactions are ready to view.')
+    } catch (sampleError) {
       setError(
-        editError instanceof Error
-          ? `Unable to retrieve ${title} record: ${editError.message}`
-          : `Unable to retrieve ${title} record.`
+        sampleError instanceof Error
+          ? `Unable to load sample bank transactions: ${sampleError.message}`
+          : 'Unable to load sample bank transactions.'
       )
+    } finally {
+      setIsLoadingSamples(false)
     }
   }
 
@@ -444,33 +525,26 @@ const BankDataPage = ({
     }
   }
 
-  const deleteRecord = async (record: BankFormRecord) => {
-    setError('')
-    setSuccess('')
-    setIsSaving(true)
-    try {
-      await deleteBankRecord(resource, record.id)
-      setRecords((current) => current.filter((item) => item.id !== record.id))
-      if (resource === 'passbooks') {
-        window.dispatchEvent(new Event('bank-passbooks-updated'))
-      }
-      if (editingId === record.id) resetForm()
-      setSuccess(`${title} deleted successfully.`)
-    } catch (deleteError) {
-      setError(
-        deleteError instanceof Error
-          ? `Unable to delete ${title} record: ${deleteError.message}`
-          : `Unable to delete ${title} record.`
-      )
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
   const formContent = (
     <>
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       {success && <div className="alert alert-success" role="status">{success}</div>}
+
+      {resource === 'passbooks' && (
+        <div className="mb-3">
+          <button
+            type="button"
+            className="btn btn-outline-primary btn-sm"
+            disabled={isLoadingSamples || isSaving}
+            onClick={() => void loadSamplePassbookEntries()}
+          >
+            {isLoadingSamples ? 'Loading sample entries…' : 'Load sample bank entries'}
+          </button>
+          <span className="ms-2 small text-muted">
+            Demo data for preview; replace with a live bank API when available.
+          </span>
+        </div>
+      )}
 
       {needsPassbookSelect && passbooks.length === 0 && !isLoading && (
         <div className="alert alert-info" role="status">
@@ -478,6 +552,7 @@ const BankDataPage = ({
         </div>
       )}
 
+      {!viewOnly && (
       <form ref={formRef} className="row g-3 mb-4" onSubmit={(event) => void submitForm(event)}>
         {fields.map((field, index) => (
           <Fragment key={`${field.name}-${index}`}>
@@ -493,7 +568,20 @@ const BankDataPage = ({
               >
                 {field.label}
               </label>
-              {field.name === 'bankPassbookId' && needsPassbookSelect ? (
+              {field.name === 'bankPassbook' && resource === 'passbooks' ? (
+                <select
+                  className="form-select"
+                  id={`bank-${resource}-${field.name}-${index}`}
+                  name={field.name}
+                  required={field.required ?? true}
+                  defaultValue=""
+                >
+                  <option value="" disabled>Select a bank</option>
+                  {field.options?.map((bankName) => (
+                    <option key={bankName} value={bankName}>{bankName}</option>
+                  ))}
+                </select>
+              ) : field.name === 'bankPassbookId' && needsPassbookSelect ? (
                 <select
                   className="form-select"
                   id={`bank-${resource}-${field.name}-${index}`}
@@ -559,56 +647,73 @@ const BankDataPage = ({
           )}
         </div>
       </form>
+      )}
 
-      <div className="table-responsive">
-        <table className="table table-striped align-middle">
-          <thead>
-            <tr>
-              {fields.map((field) => <th key={field.name} scope="col">{field.label}</th>)}
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {records.length === 0 ? (
+      {resource === 'passbooks' && (
+        <div className="table-responsive">
+          <table className="table table-striped align-middle">
+            <thead>
               <tr>
-                <td className="text-center text-muted py-4" colSpan={fields.length + 1}>
-                  {isLoading ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}
-                </td>
+                <th scope="col">ID</th>
+                <th scope="col">Bank</th>
+                <th scope="col">Date</th>
+                <th scope="col">Reference</th>
+                <th scope="col">Description</th>
+                <th scope="col">Debit</th>
+                <th scope="col">Credit</th>
+                <th scope="col">Balance</th>
+                <th scope="col">Status</th>
               </tr>
-            ) : records.map((record) => (
-              <tr key={record.id}>
-                {fields.map((field) => {
-                  const value = record.values[field.name] ?? ''
-                  const displayValue = field.name === 'bankPassbookId' && !isBankNameSelect
-                    ? getBankName(passbooks.find((passbook) => String(passbook.id) === value))
-                    : field.name === 'reconciled'
-                      ? value === 'true' ? 'Yes' : value === 'false' ? 'No' : value
-                      : value
-                  return <td key={field.name}>{displayValue}</td>
-                })}
-                <td>
-                  <button
-                    className="btn btn-sm btn-outline-primary"
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => void editRecord(record)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="btn btn-sm btn-outline-danger ms-2"
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => void deleteRecord(record)}
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {records.length === 0 ? (
+                <tr>
+                  <td className="text-center text-muted py-4" colSpan={9}>
+                    {isLoading ? 'Loading bank transactions…' : 'No bank transactions. Load sample entries or add a passbook entry above.'}
+                  </td>
+                </tr>
+              ) : records.map((record) => {
+                const debit = Number(record.raw.debit_amount ?? 0)
+                const credit = Number(record.raw.credit_amount ?? 0)
+                return (
+                  <tr key={record.id}>
+                    <td>{record.id}</td>
+                    <td>{getBankName(record.raw)}</td>
+                    <td>{String(record.raw.bank_date ?? record.raw.transaction_date ?? '')}</td>
+                    <td>{String(record.raw.reference_number ?? '')}</td>
+                    <td>{String(record.raw.description ?? '')}</td>
+                    <td>{debit.toFixed(2)}</td>
+                    <td>{credit.toFixed(2)}</td>
+                    <td>{String(record.raw.balance_amount ?? '')}</td>
+                    <td>
+                      {debit > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0"
+                          onClick={() => onPassbookAction?.('payable', record.raw)}
+                        >
+                          Payable
+                        </button>
+                      )}
+                      {debit > 0 && credit > 0 && <span className="mx-1">|</span>}
+                      {credit > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0"
+                          onClick={() => onPassbookAction?.('receivable', record.raw)}
+                        >
+                          Receivable
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
     </>
   )
 

@@ -33,8 +33,18 @@ const CandidateEnquiryEmail = () => {
       )
       setMessage('Email sent successfully.')
       setRecipient('')
-    } catch {
-      setMessage('Unable to send email. Please try again.')
+    } catch (error: unknown) {
+      console.error('EmailJS send failed:', error)
+      const errorMessage =
+        typeof error === 'object' &&
+        error !== null &&
+        'text' in error &&
+        typeof error.text === 'string'
+          ? error.text
+          : error instanceof Error
+            ? error.message
+            : 'See the browser console for details.'
+      setMessage(`Unable to send email: ${errorMessage}`)
     } finally {
       setSending(false)
     }
