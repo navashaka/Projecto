@@ -80,10 +80,13 @@ FORM_RULES: dict[str, dict[str, FieldRule]] = {
         "canteenAllowance bonus otherContribution totalCtc",
     ),
     "attendance": _rules(
-        "employeeCode employeeName attendanceDate checkIn checkOut status remarks",
-        optional="checkIn checkOut remarks",
+        "employeeCode employeeName attendanceDate checkIn checkOut status remarks "
+        "casualLeave earnedLeave paidLeave lossOfPay nationalHoliday sunday otherPaidHolidays",
+        optional="checkIn checkOut remarks casualLeave earnedLeave paidLeave lossOfPay "
+        "nationalHoliday sunday otherPaidHolidays",
         dates="attendanceDate",
         times="checkIn checkOut",
+        numbers="casualLeave earnedLeave paidLeave lossOfPay nationalHoliday sunday otherPaidHolidays",
         selects={"status": ("Present", "Absent", "Half day", "Work from home", "On duty")},
     ),
     "employees": _rules(
@@ -140,12 +143,13 @@ FORM_RULES: dict[str, dict[str, FieldRule]] = {
         "allowance4 allowance5 allowance6 additionalAllowanceName additionalAllowance arrears gross epf "
         "esiInsurance tds canteenDeductions advance loanEmi otherDeductionName otherDeduction totalDeductions "
         "netSalary employerEpfShare employerEsiShare employerInsurance transportAllowance canteenAllowance bonus "
-        "otherContributionName otherContribution totalCtc healthInsurance healthInsuranceDate workEmail",
+        "otherContributionName otherContribution totalCtc healthInsurance healthInsuranceDate workEmail "
+        "employeeSignature",
         optional="epfUan esi yearlyIncrement incrementYear allowance1 allowance2 allowance3 allowance4 allowance5 "
         "allowance6 additionalAllowanceName additionalAllowance arrears epf esiInsurance tds canteenDeductions "
         "advance loanEmi otherDeductionName otherDeduction employerEpfShare employerEsiShare employerInsurance "
         "transportAllowance canteenAllowance bonus otherContributionName otherContribution healthInsurance "
-        "healthInsuranceDate",
+        "healthInsuranceDate employeeSignature",
         numbers="salaryOfferedCtc yearlyIncrement incrementYear basic allowance1 allowance2 allowance3 allowance4 "
         "allowance5 allowance6 additionalAllowance arrears gross epf esiInsurance tds canteenDeductions advance "
         "loanEmi otherDeduction totalDeductions netSalary employerEpfShare employerEsiShare employerInsurance "
@@ -154,6 +158,9 @@ FORM_RULES: dict[str, dict[str, FieldRule]] = {
         emails="workEmail",
     ),
 }
+
+FORM_RULES["attendance"]["company holidays"] = FieldRule(kind="text", required=False)
+FORM_RULES["attendance"]["net present days"] = FieldRule(kind="number")
 
 TRAVEL_ADVANCE_FIELDS = {
     "employee_code",

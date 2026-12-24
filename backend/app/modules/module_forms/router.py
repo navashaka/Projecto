@@ -1650,18 +1650,22 @@ def list_form_lookups(
     ])
 
 
-async def _store_module_form_upload(file: UploadFile) -> dict[str, str]:
+async def _store_module_form_upload(
+    file: UploadFile,
+    *,
+    label: str = "Cheque image",
+) -> dict[str, str]:
     extension = Path(file.filename or "").suffix.lower()
     if extension not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Cheque image must be a JPG, JPEG, or PNG file.",
+            detail=f"{label} must be a JPG, JPEG, or PNG file.",
         )
     contents = await file.read(MAX_IMAGE_SIZE + 1)
     if len(contents) > MAX_IMAGE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Cheque image exceeds the 10 MB limit.",
+            detail=f"{label} exceeds the 10 MB limit.",
         )
     stored_name = f"{uuid4().hex}{extension}"
     UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
@@ -1678,6 +1682,12 @@ async def upload_cheque_image(file: UploadFile = File(...)) -> dict[str, str]:
 async def upload_inventory_attachment(file: UploadFile = File(...)) -> dict[str, str]:
     result = await _store_module_form_upload(file)
     return {"path": result["path"].replace("/gl/uploads/", "/inventory/uploads/")}
+
+
+@router.post("/hr/uploads", status_code=status.HTTP_201_CREATED)
+async def upload_hr_signature(file: UploadFile = File(...)) -> dict[str, str]:
+    result = await _store_module_form_upload(file, label="Employee signature")
+    return {"path": result["path"].replace("/gl/uploads/", "/hr/uploads/")}
 
 
 @router.get("/gl/uploads/{file_name}", include_in_schema=False)
@@ -1697,6 +1707,16 @@ def get_inventory_attachment(file_name: str) -> FileResponse:
     path = UPLOAD_DIRECTORY / file_name
     if not path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inventory attachment not found.")
+    return FileResponse(path)
+
+
+@router.get("/hr/uploads/{file_name}", include_in_schema=False)
+def get_hr_signature(file_name: str) -> FileResponse:
+    if Path(file_name).name != file_name or Path(file_name).suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee signature not found.")
+    path = UPLOAD_DIRECTORY / file_name
+    if not path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee signature not found.")
     return FileResponse(path)
 
 

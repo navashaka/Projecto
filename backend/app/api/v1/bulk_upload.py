@@ -64,6 +64,7 @@ BulkOperation = Literal[
     "production-product",
     "production-entry",
     "profile",
+    "create-organization",
 ]
 
 
@@ -210,7 +211,7 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
         ProductionService.create_entry(db, payload, commit=False)
         return
 
-    if row.operation == "profile":
+    if row.operation in {"profile", "create-organization"}:
         payload = ProfileCreate.model_validate(row.payload)
         ProfileService.create(db, Profile, payload, commit=False)
         return

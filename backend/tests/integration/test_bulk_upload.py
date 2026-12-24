@@ -29,7 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.api.deps import get_db
 from app.api.v1.bulk_upload import router
 from app.api.v1.purchases import router as purchases_router
-from app.hr.forms.router import FORM_RULES
+from app.hr.forms.router import FORM_RULES, _validate_payload
 from app.hr.forms.models import HRFormRecord
 from app.hr.recruitment.models import UserEnquiry
 from app.models.purchase_invoice import (
@@ -505,6 +505,29 @@ def valid_module_form_payload(module: str, resource: str) -> dict[str, str]:
     return payload
 
 
+def test_hr_signature_upload_api(
+    module_forms_client_and_session,
+    monkeypatch,
+    tmp_path,
+) -> None:
+    client, _ = module_forms_client_and_session
+    monkeypatch.setattr(
+        "app.modules.module_forms.router.UPLOAD_DIRECTORY",
+        tmp_path,
+    )
+
+    response = client.post(
+        "/api/v1/module-forms/hr/uploads",
+        files={"file": ("signature.png", b"test-image", "image/png")},
+    )
+
+    assert response.status_code == 201, response.text
+    path = response.json()["path"]
+    assert path.startswith("/api/v1/module-forms/hr/uploads/")
+    assert (tmp_path / path.rsplit("/", 1)[1]).is_file()
+    assert client.get(path).status_code == 200
+
+
 def test_each_generic_module_form_resource_persists(
     module_forms_client_and_session,
 ) -> None:
@@ -893,6 +916,53 @@ def test_each_hr_template_persists_through_bulk_upload(client_and_session) -> No
             "travelling-advance",
         }
         assert len(records) == len(rows)
+
+
+def test_hr_form_payload_accepts_frontend_attendance_and_signature_fields() -> None:
+    _validate_payload(
+        "attendance",
+        {
+            "employeeCode": "E1",
+            "employeeName": "Test Employee",
+            "attendanceDate": "2026-12-24",
+            "company holidays": "",
+            "casualLeave": "",
+            "earnedLeave": "",
+            "paidLeave": "",
+            "lossOfPay": "",
+            "nationalHoliday": "",
+            "sunday": "",
+            "otherPaidHolidays": "",
+            "net present days": "1",
+            "checkIn": "",
+            "checkOut": "",
+            "status": "Present",
+            "remarks": "",
+        },
+    )
+    _validate_payload(
+        "on-employment",
+        {
+            "employeeCode": "E1",
+            "designation": "1",
+            "department": "Operations",
+            "reportingHead": "Manager",
+            "departmentHead": "Head",
+            "accountName": "Test Employee",
+            "accountNumber": "123",
+            "bank": "Test Bank",
+            "branch": "Main",
+            "ifsc": "TEST0001",
+            "salaryOfferedCtc": "0",
+            "basic": "0",
+            "gross": "0",
+            "totalDeductions": "0",
+            "netSalary": "0",
+            "totalCtc": "0",
+            "workEmail": "employee@example.com",
+            "employeeSignature": "/api/v1/module-forms/hr/uploads/test.png",
+        },
+    )
 
 
 def test_hr_bulk_upload_persists_all_rows(client_and_session) -> None:
@@ -1523,3 +1593,27 @@ def test_bulk_upload_dispatch_persists_module_records(client_and_session) -> Non
         assert db.scalar(select(func.count()).select_from(ProductionInputItem)) == 1
         assert db.scalar(select(func.count()).select_from(ProductionEntry)) == 1
         assert db.scalar(select(func.count()).select_from(Profile)) == 1
+
+
+def test_create_organization_bulk_operation_persists_profile(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    response = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "create-organization",
+                    "payload": {"name_of_organization": "Test Organization"},
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {"count": 1}
+    with sessions() as db:
+        profile = db.scalar(select(Profile))
+        assert profile is not None
+        assert profile.name_of_organization == "Test Organization"
