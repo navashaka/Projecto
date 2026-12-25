@@ -47,7 +47,7 @@ const menuItems = [
   },
   {
     id: 'ar',
-    label: 'AR',
+    label: 'AR/CRM',
     submenu: [
       { id: 'customer', label: 'Customer' },
       { id: 'invoice', label: 'Invoice' },

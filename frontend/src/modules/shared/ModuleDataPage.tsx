@@ -62,8 +62,25 @@ type ModuleDataPageProps = {
   embedded?: boolean
   onFieldChange?: (fieldName: string, value: string) => void
   initialValues?: ModulePageInitialValues
-  onCreatePurchaseOrder?: (values: ModulePageInitialValues) => void
+  onCreatePurchaseOrder?: (
+    values: ModulePageInitialValues,
+    itemIndex?: number
+  ) => void
 }
+
+const defaultStockGroups = new Set([
+  'primary stock group',
+  'raw material',
+  'finished product',
+  'consumables',
+  'packing material',
+  'trading items',
+  'tools & spares'
+])
+
+const isDefaultStockGroup = (name: string) =>
+  defaultStockGroups.has(name.trim().toLowerCase())
+
 type PageRecord = {
   id: string
   values: Record<string, string>
@@ -304,6 +321,7 @@ export const ModuleDataPage = ({
   const [successMessage, setSuccessMessage] = useState('')
   const [lookupOptions, setLookupOptions] = useState<Record<string, ModuleFormLookup[]>>({})
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
+  const [, setQuotationComparisonRevision] = useState(0)
   const [pendingFormValues, setPendingFormValues] = useState<Record<string, string> | null>(null)
   const [conditionalValues, setConditionalValues] = useState<Record<string, string>>({})
   const [employmentType, setEmploymentType] = useState('')
@@ -351,6 +369,8 @@ export const ModuleDataPage = ({
     (module === 'ar' &&
       ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title)))
   const isStockItemPage = module === 'inventory' && title === 'Stock Item'
+  const isQuotationComparison =
+    module === 'purchase' && title === 'Quotation Comparison'
   const isIndentPage = module === 'inventory' && title === 'Indent'
   const isProformaInvoice = module === 'ar' && title === 'Proforma Invoice'
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
@@ -940,12 +960,10 @@ export const ModuleDataPage = ({
         )
         const stateField = geoField(countryField, 'state')
         const pinField = geoField(countryField, 'pin')
-        if (stateField && formInput(stateField.name)) {
-          formInput(stateField.name)!.value = values.state
-        }
-        if (pinField && formInput(pinField.name)) {
-          formInput(pinField.name)!.value = values.zipcode
-        }
+        const stateInput = stateField ? formInput(stateField.name) : null
+        const pinInput = pinField ? formInput(pinField.name) : null
+        if (stateInput) stateInput.value = values.state
+        if (pinInput) pinInput.value = values.zipcode
       }
     }
 
@@ -1005,12 +1023,10 @@ export const ModuleDataPage = ({
         )
         const stateField = geoField(countryField, 'state')
         const pinField = geoField(countryField, 'pin')
-        if (stateField && formInput(stateField.name)) {
-          formInput(stateField.name)!.value = values.state
-        }
-        if (pinField && formInput(pinField.name)) {
-          formInput(pinField.name)!.value = values.zipcode
-        }
+        const stateInput = stateField ? formInput(stateField.name) : null
+        const pinInput = pinField ? formInput(pinField.name) : null
+        if (stateInput) stateInput.value = values.state
+        if (pinInput) pinInput.value = values.zipcode
       }
     }
 
@@ -1292,8 +1308,8 @@ const getInputForRow = (rowId: string, fieldName: string) =>
       inventoryItemRows.find((row) => row.id === rowId)?.values?.[field.name] ?? ''
 
     return (
-      <div className="col-md-6" key={inputId}>
-        <label className="form-label" htmlFor={inputId}>
+      <div className={isQuotationComparison ? 'col-12 p-1' : 'col-md-6'} key={inputId}>
+        <label className={isQuotationComparison ? 'form-label small mb-1' : 'form-label'} htmlFor={inputId}>
           {field.label}
         </label>
 
@@ -1301,7 +1317,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
         field.lookup === 'pincodes' ? (
           <>
             <input
-              className="form-control"
+              className={isQuotationComparison ? 'form-control form-control-sm' : 'form-control'}
               id={inputId}
               name={inputName}
               list={`${inputId}-options`}
@@ -1321,18 +1337,46 @@ const getInputForRow = (rowId: string, fieldName: string) =>
           </>
         ) : field.type === 'select' ? (
           <select
-            className="form-select"
+            className={isQuotationComparison ? 'form-select form-select-sm' : 'form-select'}
             id={inputId}
             name={inputName}
             required={field.required ?? !isCandidateEnquiry}
             disabled={field.readOnly}
-            value={isIndentPage && field.name === 'item' ? indentItemSelections[rowId] ?? '' : undefined}
-            defaultValue={
+            value={
               isIndentPage && field.name === 'item'
+                ? indentItemSelections[rowId] ?? ''
+                : isQuotationComparison
+                  ? initialValue
+                  : undefined
+            }
+            defaultValue={
+              isQuotationComparison
                 ? undefined
-                : initialValue
+                : isIndentPage && field.name === 'item'
+                  ? undefined
+                  : initialValue
             }
             onChange={(event) => {
+              if (
+                isQuotationComparison &&
+                field.name === 'vendorname'
+              ) {
+                const selectedVendor = event.currentTarget.value
+                setInventoryItemRows((current) =>
+                  current.map((row) =>
+                    row.id === rowId
+                      ? {
+                          ...row,
+                          values: {
+                            ...row.values,
+                            vendorname: selectedVendor
+                          }
+                        }
+                      : row
+                  )
+                )
+                setQuotationComparisonRevision((current) => current + 1)
+              }
               const kind = geoKind(field)
               const countryField =
                 kind === 'country'
@@ -1570,7 +1614,17 @@ const getInputForRow = (rowId: string, fieldName: string) =>
             </option>
             {field.lookup
               ? (lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup])?.map((option) => (
-                  <option key={option.id} value={option.id}>
+                  <option
+                    key={option.id}
+                    value={option.id}
+                    style={
+                      module === 'inventory' &&
+                      field.lookup === 'stock-groups' &&
+                      isDefaultStockGroup(option.label)
+                        ? { fontWeight: 700 }
+                        : undefined
+                    }
+                  >
                     {option.label}
                   </option>
                 ))
@@ -1582,35 +1636,66 @@ const getInputForRow = (rowId: string, fieldName: string) =>
           </select>
         ) : field.type === 'textarea' ? (
           <textarea
-            className="form-control"
+            className={isQuotationComparison ? 'form-control form-control-sm' : 'form-control'}
             id={inputId}
             name={inputName}
             required={field.required ?? !isCandidateEnquiry}
             readOnly={field.readOnly}
+            value={
+              isQuotationComparison && field.name === 'gstRate'
+                ? initialValue || field.defaultValue
+                : undefined
+            }
             defaultValue={
-              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
-                ? String(rowIndex + 1)
-                : initialValue || field.defaultValue
+              isQuotationComparison && field.name === 'gstRate'
+                ? undefined
+                : field.name === 'serialNumber' &&
+                    title === 'Invoice' &&
+                    rowIndex != null
+                  ? String(rowIndex + 1)
+                  : initialValue || field.defaultValue
             }
             rows={3}
           />
         ) : (
           <input
-            className="form-control"
+            className={isQuotationComparison ? 'form-control form-control-sm' : 'form-control'}
             id={inputId}
             name={inputName}
             type={field.type ?? 'text'}
             required={field.required ?? !isCandidateEnquiry}
             readOnly={field.readOnly}
-            defaultValue={
-              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
-                ? String(rowIndex + 1)
-                : initialValue || field.defaultValue
+            value={
+              isQuotationComparison && field.name === 'gstRate'
+                ? initialValue || field.defaultValue
+                : undefined
             }
+            defaultValue={
+              isQuotationComparison && field.name === 'gstRate'
+                ? undefined
+                : field.name === 'serialNumber' &&
+                    title === 'Invoice' &&
+                    rowIndex != null
+                  ? String(rowIndex + 1)
+                  : initialValue || field.defaultValue
+            }
+            onInput={(event) => {
+              if (
+                isQuotationComparison &&
+                field.name === 'gstRate' &&
+                event.currentTarget.form
+              ) {
+                calculateFormValues(event.currentTarget.form, true)
+                setQuotationComparisonRevision((current) => current + 1)
+              }
+            }}
             onChange={(e) => {
               const form = e.currentTarget.form
 if (form) {
-  calculateFormValues(form, title === 'Quotation')
+  calculateFormValues(
+    form,
+    title === 'Quotation' || title === 'Quotation Comparison'
+  )
 }
   const input = e.currentTarget
 
@@ -1638,12 +1723,143 @@ if (
     const amount = form?.elements.namedItem(`${prefix}_amount`) as HTMLInputElement
     if (amount) amount.value = String(quantity * rate)
   }
+  if (
+    title === 'Quotation Comparison' &&
+    ['quantity', 'rate', 'gstRate'].includes(field.name)
+  ) {
+    setQuotationComparisonRevision((current) => current + 1)
+  }
 }}
 
           />
         )}
       </div>
     )
+  }
+
+  const renderComparisonField = (
+    fieldName: string,
+    rowId: string,
+    rowIndex: number
+  ) => {
+    const field = itemFields.find((candidate) => candidate.name === fieldName)
+    return field
+      ? renderDynamicField(field, rowId, 'inventoryItem', rowIndex)
+      : null
+  }
+
+  const quotationVendorGroups = isQuotationComparison
+    ? inventoryItemRows.reduce<Array<{ key: string; rows: DynamicRow[] }>>(
+        (groups, row) => {
+          const vendorName =
+            getInputForRow(row.id, 'vendorname')?.value ??
+            row.values?.vendorname ??
+            ''
+          const key = vendorName.trim() || `__row_${row.id}`
+          const group = groups.find((candidate) => candidate.key === key)
+          if (group) group.rows.push(row)
+          else groups.push({ key, rows: [row] })
+          return groups
+        },
+        []
+      )
+    : []
+
+  const lowestRateRowIds = new Set<string>()
+  const maxProductCount = Math.max(
+    0,
+    ...quotationVendorGroups.map((group) => group.rows.length)
+  )
+  for (let productIndex = 0; productIndex < maxProductCount; productIndex += 1) {
+    let lowestRate = Infinity
+    let lowestRowId = ''
+    quotationVendorGroups.forEach((group) => {
+      const row = group.rows[productIndex]
+      if (!row) return
+      const value =
+        getInputForRow(row.id, 'rate')?.value ??
+        row.values?.rate ??
+        ''
+      const rate = Number(value)
+      if (value && Number.isFinite(rate) && rate > 0 && rate < lowestRate) {
+        lowestRate = rate
+        lowestRowId = row.id
+      }
+    })
+    if (lowestRowId) lowestRateRowIds.add(lowestRowId)
+  }
+
+  const quotationVendorTotals = quotationVendorGroups.map((group) => {
+    const tax = group.rows.reduce((sum, row) => {
+      const value =
+        getInputForRow(row.id, 'tax')?.value ??
+        row.values?.tax ??
+        '0'
+      return sum + (Number(value) || 0)
+    }, 0)
+    const total = group.rows.reduce((sum, row) => {
+      const value =
+        getInputForRow(row.id, 'totalAmount')?.value ??
+        row.values?.totalAmount ??
+        '0'
+      return sum + (Number(value) || 0)
+    }, 0)
+    return { key: group.key, tax, total }
+  })
+  const lowestQuotationTotal = Math.min(
+    ...quotationVendorTotals
+      .filter((vendor) => vendor.total > 0)
+      .map((vendor) => vendor.total)
+  )
+  const lowestTotalVendorKey =
+    lowestQuotationTotal !== Infinity
+      ? quotationVendorTotals.find(
+          (vendor) => vendor.total === lowestQuotationTotal
+        )?.key
+      : undefined
+
+  const addQuotationItem = (vendorKey: string) => {
+    const group = quotationVendorGroups.find(
+      (candidate) => candidate.key === vendorKey
+    )
+    const sourceRow = group?.rows[0]
+    if (!sourceRow) return
+    const vendorValues = Object.fromEntries(
+      itemFields
+        .filter((field) =>
+          ![
+            'item',
+            'description',
+            'quantity',
+            'uom',
+            'rate',
+            'gstRate',
+            'amount',
+            'tax',
+            'totalAmount'
+          ].includes(field.name)
+        )
+        .map((field) => [
+          field.name,
+          getInputForRow(sourceRow.id, field.name)?.value ??
+            sourceRow.values?.[field.name] ??
+            ''
+        ])
+    )
+    setInventoryItemRows((current) => {
+      const sourceIndex = current.findIndex((row) => row.id === sourceRow.id)
+      const insertIndex =
+        sourceIndex >= 0 ? sourceIndex + group.rows.length : current.length
+      const next = [...current]
+      next.splice(insertIndex, 0, {
+        id: crypto.randomUUID(),
+        values: {
+          ...vendorValues,
+          gstRate: '18'
+        }
+      })
+      return next
+    })
   }
 
   const editRecord = (record: PageRecord) => {
@@ -1766,7 +1982,13 @@ if (
         const itemSelections: Record<string, string> = {}
         storedItems.forEach((item, index) => {
           itemFields.forEach((field) => {
-            const value = item[field.name]
+            const value =
+              item[field.name] ??
+              (isQuotationComparison &&
+                ['deliveryterms', 'paymentterms', 'additionalTerms&Conditions']
+                  .includes(field.name)
+                ? record.values[field.name]
+                : undefined)
             itemValues[`inventoryItem_${itemIds[index]}_${field.name}`] =
               value === null || value === undefined ? '' : String(value)
           })
@@ -2471,6 +2693,25 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                   )
                 )
               )
+              if (isQuotationComparison && inventoryItemRows[0]) {
+                const firstRowId = inventoryItemRows[0].id
+                const itemValue = (fieldName: string) =>
+                  formData.get(
+                    `inventoryItem_${firstRowId}_${fieldName}`
+                  )?.toString() ?? ''
+                values.deliveryterms =
+                  itemValue('deliveryterms') ||
+                  formData.get('deliveryterms')?.toString() ||
+                  ''
+                values.paymentterms =
+                  itemValue('paymentterms') ||
+                  formData.get('paymentterms')?.toString() ||
+                  ''
+                values['additionalTerms&Conditions'] =
+                  itemValue('additionalTerms&Conditions') ||
+                  formData.get('additionalTerms&Conditions')?.toString() ||
+                  ''
+              }
               inventoryItemRows.forEach((row) => {
                 itemFields.forEach((field) => {
                   delete values[`inventoryItem_${row.id}_${field.name}`]
@@ -3333,7 +3574,17 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                 )
                               )
                               .map((option) => (
-                              <option key={option.id} value={option.id}>
+                              <option
+                                key={option.id}
+                                value={option.id}
+                                style={
+                                  module === 'inventory' &&
+                                  field.lookup === 'stock-groups' &&
+                                  isDefaultStockGroup(option.label)
+                                    ? { fontWeight: 700 }
+                                    : undefined
+                                }
+                              >
                                 {option.label}
                               </option>
                             ))
@@ -3448,64 +3699,296 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
             })}
             {isInventoryDetailForm && (
   <Fragment>
-    <div className="col-12 mt-2">
-      <h2 className="h5 border-bottom pb-2 mb-0">
-        {itemSectionTitle}
-      </h2>
-    </div>
+    {!isQuotationComparison && (
+      <div className="col-12 mt-2">
+        <h2 className="h5 border-bottom pb-2 mb-0">
+          {itemSectionTitle}
+        </h2>
+      </div>
+    )}
 
               {isInventoryDetailForm && (
   <Fragment>
     
 
-    {inventoryItemRows.map((row, rowIndex) => (
-      <Fragment key={row.id}>
-        <div className="col-12">
-          <div className="d-flex justify-content-between align-items-center">
-            <strong>Item {rowIndex + 1}</strong>
-
-            {inventoryItemRows.length > 1 && (
+    {isQuotationComparison ? (
+      <div className="col-12">
+        <div className="table-responsive">
+          <table className="table table-bordered table-sm align-middle mb-0">
+            <thead>
+              <tr>
+                <th className="bg-light" style={{ minWidth: 280 }}>
+                  Vendor Details
+                </th>
+                {quotationVendorGroups.map((group, vendorIndex) => {
+                  const row = group.rows[0]
+                  return (
+                    <th
+                      key={`vendor-header-${group.key}`}
+                      className={lowestTotalVendorKey === group.key ? 'table-success' : ''}
+                      style={{ minWidth: 220 }}
+                    >
+                      <div className="d-flex justify-content-between">
+                        <strong>Vendor {vendorIndex + 1}</strong>
+                        {quotationVendorGroups.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger btn-sm"
+                            onClick={() =>
+                              setInventoryItemRows((current) =>
+                                current.filter(
+                                  (item) => !group.rows.some((candidate) => candidate.id === item.id)
+                                )
+                              )
+                            }
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {renderComparisonField('vendorname', row.id, vendorIndex)}
+                      {[
+                        'streetNumber',
+                        'streetName',
+                        'city',
+                        'state',
+                        'country',
+                        'zipcode'
+                      ].map((fieldName) =>
+                        renderComparisonField(fieldName, row.id, vendorIndex)
+                      )}
+                    </th>
+                  )
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th className="bg-light">Quote Details</th>
+                {quotationVendorGroups.map((group, vendorIndex) => {
+                  const row = group.rows[0]
+                  return (
+                    <td key={`quote-details-${group.key}`}>
+                      {renderComparisonField('quotationNumber', row.id, vendorIndex)}
+                      {renderComparisonField('quotationDate', row.id, vendorIndex)}
+                      {renderComparisonField('validityTill', row.id, vendorIndex)}
+                      {renderComparisonField('quotationDocument', row.id, vendorIndex)}
+                    </td>
+                  )
+                })}
+              </tr>
+              <tr>
+                <th className="bg-light">Product Details</th>
+                {quotationVendorGroups.map((group, vendorIndex) => (
+                  <td key={`items-${group.key}`}>
+                    {group.rows.map((row, productIndex) => (
+                      <div
+                        key={`item-${row.id}`}
+                        className={lowestRateRowIds.has(row.id) ? 'table-success p-1 mb-1' : 'p-1 mb-1'}
+                      >
+                        <strong className="small">Item {productIndex + 1}</strong>
+                        {renderComparisonField('item', row.id, vendorIndex)}
+                        {renderComparisonField('description', row.id, vendorIndex)}
+                        {renderComparisonField('quantity', row.id, vendorIndex)}
+                        {renderComparisonField('uom', row.id, vendorIndex)}
+                        {renderComparisonField('rate', row.id, vendorIndex)}
+                        {renderComparisonField('gstRate', row.id, vendorIndex)}
+                        {renderComparisonField('amount', row.id, vendorIndex)}
+                        {renderComparisonField('tax', row.id, vendorIndex)}
+                        {renderComparisonField('totalAmount', row.id, vendorIndex)}
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary btn-sm"
+                      onClick={() => addQuotationItem(group.key)}
+                    >
+                      + Add Item
+                    </button>
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th className="bg-light">Tax</th>
+                {quotationVendorGroups.map((group) => {
+                  const totals = quotationVendorTotals.find(
+                    (vendor) => vendor.key === group.key
+                  )
+                  return (
+                    <td key={`tax-${group.key}`}>
+                      {totals ? totals.tax.toFixed(2) : '0.00'}
+                    </td>
+                  )
+                })}
+              </tr>
+              <tr>
+                <th className="bg-light">Total</th>
+                {quotationVendorGroups.map((group) => {
+                  const totals = quotationVendorTotals.find(
+                    (vendor) => vendor.key === group.key
+                  )
+                  return (
+                    <td
+                      key={`total-${group.key}`}
+                      className={lowestTotalVendorKey === group.key ? 'table-success' : ''}
+                    >
+                      {totals ? totals.total.toFixed(2) : '0.00'}
+                    </td>
+                  )
+                })}
+              </tr>
+              {[
+                ['deliveryterms', 'Delivery Terms'],
+                ['paymentterms', 'Payment Terms'],
+                ['additionalTerms&Conditions', 'Additional Terms & Conditions']
+              ].map(([fieldName, label]) => (
+                <tr key={fieldName}>
+                  <th className="bg-light">{label}</th>
+                  {quotationVendorGroups.map((group, vendorIndex) => {
+                    const row = group.rows[0]
+                    return (
+                      <td key={`${fieldName}-${group.key}`}>
+                        {renderComparisonField(fieldName, row.id, vendorIndex)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+              <tr>
+                <th className="bg-light">Create PO</th>
+                {quotationVendorGroups.map((group) => (
+                  <td key={`create-po-${group.key}`}>
+                    {onCreatePurchaseOrder && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          const fields = Object.fromEntries(
+                            fieldsRef.current.map((field) => [
+                              field.name,
+                              formInput(field.name)?.value ?? ''
+                            ])
+                          )
+                          const sourceVendorRow = group.rows[0]
+                          const vendorDetailNames = [
+                            'vendorname',
+                            'streetNumber',
+                            'streetName',
+                            'city',
+                            'state',
+                            'country',
+                            'zipcode'
+                          ]
+                          const items = inventoryItemRows.map((itemRow) =>
+                            Object.fromEntries(
+                              itemFieldsRef.current.map((field) => {
+                                const value =
+                                  getInputForRow(itemRow.id, field.name)?.value ?? ''
+                                const sourceValue =
+                                  vendorDetailNames.includes(field.name)
+                                    ? getInputForRow(sourceVendorRow.id, field.name)?.value ??
+                                      sourceVendorRow.values?.[field.name] ??
+                                      ''
+                                    : ''
+                                return [
+                                  field.name,
+                                  value || sourceValue
+                                ]
+                              })
+                            )
+                          )
+                          onCreatePurchaseOrder(
+                            { fields, items },
+                            inventoryItemRows.findIndex(
+                              (row) => row.id === group.rows[0].id
+                            )
+                          )
+                        }}
+                      >
+                        Create PO
+                      </button>
+                    )}
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ) : (
+      inventoryItemRows.map((row, rowIndex) => (
+        <Fragment key={row.id}>
+          <div className="col-12">
+            <div className="d-flex justify-content-between align-items-center">
+              <strong>Item {rowIndex + 1}</strong>
+              {inventoryItemRows.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-outline-danger btn-sm"
+                  onClick={() => {
+                    setInventoryItemRows((current) =>
+                      current.filter((item) => item.id !== row.id)
+                    )
+                    if (isProformaInvoice) {
+                      const remainingTotal = inventoryItemRows
+                        .filter((item) => item.id !== row.id)
+                        .reduce(
+                          (total, item) =>
+                            total +
+                            Number(
+                              getInputForRow(item.id, 'totalAmount')?.value || 0
+                            ),
+                          0
+                        )
+                      setProformaGrandTotal(Number(remainingTotal.toFixed(2)))
+                    }
+                    if (isIndentPage) {
+                      setIndentItemSelections((current) => {
+                        const next = { ...current }
+                        delete next[row.id]
+                        return next
+                      })
+                    }
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+          {itemFields.map((field) =>
+            renderDynamicField(field, row.id, 'inventoryItem', rowIndex)
+          )}
+          {onCreatePurchaseOrder && (
+            <div className="col-12">
               <button
                 type="button"
-                className="btn btn-outline-danger btn-sm"
+                className="btn btn-primary"
                 onClick={() => {
-                  setInventoryItemRows((current) =>
-                    current.filter((item) => item.id !== row.id)
+                  const fields = Object.fromEntries(
+                    fieldsRef.current.map((field) => [
+                      field.name,
+                      formInput(field.name)?.value ?? ''
+                    ])
                   )
-
-                  if (isProformaInvoice) {
-                    const remainingTotal = inventoryItemRows
-                      .filter((item) => item.id !== row.id)
-                      .reduce(
-                        (total, item) =>
-                          total + Number(
-                            getInputForRow(item.id, 'totalAmount')?.value || 0
-                          ),
-                        0
-                      )
-                    setProformaGrandTotal(Number(remainingTotal.toFixed(2)))
-                  }
-
-                  if (isIndentPage) {
-                    setIndentItemSelections((current) => {
-                      const next = { ...current }
-                      delete next[row.id]
-                      return next
-                    })
-                  }
+                  const items = inventoryItemRows.map((itemRow) =>
+                    Object.fromEntries(
+                      itemFieldsRef.current.map((field) => [
+                        field.name,
+                        getInputForRow(itemRow.id, field.name)?.value ?? ''
+                      ])
+                    )
+                  )
+                  onCreatePurchaseOrder({ fields, items }, rowIndex)
                 }}
               >
-                Remove
+                Create PO
               </button>
-            )}
-          </div>
-        </div>
-
-        {itemFields.map((field) =>
-          renderDynamicField(field, row.id, 'inventoryItem', rowIndex)
-        )}
-      </Fragment>
-    ))}
+            </div>
+          )}
+        </Fragment>
+      ))
+    )}
 
     <div className="col-12">
       
@@ -3527,33 +4010,6 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
         {itemAddLabel}
       </button>
     </div>
-    {onCreatePurchaseOrder && (
-      <div className="col-12">
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => {
-            const fields = Object.fromEntries(
-              fieldsRef.current.map((field) => [
-                field.name,
-                formInput(field.name)?.value ?? ''
-              ])
-            )
-            const items = inventoryItemRows.map((row) =>
-              Object.fromEntries(
-                itemFieldsRef.current.map((field) => [
-                  field.name,
-                  getInputForRow(row.id, field.name)?.value ?? ''
-                ])
-              )
-            )
-            onCreatePurchaseOrder({ fields, items })
-          }}
-        >
-          Create PO
-        </button>
-      </div>
-    )}
   </Fragment>
 )}
             {fields.filter((field) => field.afterItems).map((field, index) => (
@@ -3801,7 +4257,17 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                   ) : records.map((record) => (
                     <tr key={record.id}>
                       {fields.filter((field) => !field.hidden).map((field, index) => (
-                        <td key={`${field.name}-${index}`}>
+                        <td
+                          key={`${field.name}-${index}`}
+                          style={
+                            module === 'inventory' &&
+                            title === 'Stock Group' &&
+                            field.name === 'nameOfGroup' &&
+                            isDefaultStockGroup(record.values[field.name] ?? '')
+                              ? { fontWeight: 700 }
+                              : undefined
+                          }
+                        >
                           {field.image && record.values[field.name]
                             ? <img src={record.values[field.name]} alt={field.label} style={{ maxHeight: 32 }} />
                             : field.lookup
@@ -3873,9 +4339,14 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                         <td>
                           {module === 'purchase' &&
                             title === 'Quotation Comparison' &&
-                            onCreatePurchaseOrder && (
+                            onCreatePurchaseOrder &&
+                            (Array.isArray(record.data?.items)
+                              ? record.data.items as Array<Record<string, string>>
+                              : []
+                            ).map((_item, itemIndex) => (
                               <button
-                                className="btn btn-sm btn-outline-primary"
+                                key={`create-po-${record.id}-${itemIndex}`}
+                                className="btn btn-sm btn-outline-primary me-2"
                                 type="button"
                                 onClick={() =>
                                   onCreatePurchaseOrder({
@@ -3883,12 +4354,12 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                     items: Array.isArray(record.data?.items)
                                       ? record.data.items as Array<Record<string, string>>
                                       : []
-                                  })
+                                  }, itemIndex)
                                 }
                               >
-                                Copy to Purchase Order
+                                Create PO
                               </button>
-                            )}
+                            ))}
                           <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>
                             Edit
                           </button>

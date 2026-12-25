@@ -15,6 +15,11 @@ import {
   type ProductionRecord
 } from './api'
 import { getGLLookups, type GLLookup } from '../gl/glTransactionsApi'
+import {
+  getModuleFormRecord,
+  getModuleFormLookups,
+  type ModuleFormLookup
+} from '../moduleFormsApi'
 
 const fields: ModulePageField[] = [
   {
@@ -24,6 +29,8 @@ const fields: ModulePageField[] = [
   },
   { name: 'uom', label: 'UOM' },
   { name: 'hsn', label: 'Select HSN' },
+  { name: 'description', label: 'Description', required: false },
+  { name: 'gstRate', label: 'Rate of GST', type: 'number', required: false },
   { name: 'costElement', label: 'Select Cost Element' },
   {
     name: 'productionProduct',
@@ -37,8 +44,8 @@ const fields: ModulePageField[] = [
 
 ]
 
-const productFields = fields.slice(0, 4)
-const entryFields = fields.slice(4)
+const productFields = fields.slice(0, 6)
+const entryFields = fields.slice(6)
 
 type ConsumptionDraft = {
   inputItemId: string
@@ -122,7 +129,7 @@ export type ProductionForm = 'output-product' | 'production-entry'
 const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) => {
   const [products, setProducts] = useState<ProductionRecord[]>([])
   const [entries, setEntries] = useState<ProductionEntryRecord[]>([])
-  const [hsnOptions, setHsnOptions] = useState<GLLookup[]>([])
+  const [hsnOptions, setHsnOptions] = useState<ModuleFormLookup[]>([])
   const [costElementOptions, setCostElementOptions] = useState<GLLookup[]>([])
   const [inputItems, setInputItems] = useState<string[]>([''])
   const [selectedInputItems, setSelectedInputItems] = useState<ProductionInputItem[]>([])
@@ -158,7 +165,7 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
         const [productResponse, loadedHsnOptions, loadedCostElementOptions] =
           await Promise.all([
             getProductions(),
-            getGLLookups('hsn-codes'),
+            getModuleFormLookups('inventory', 'hsn-sac-masters'),
             getGLLookups('cost-elements')
           ])
         const loadedProducts = getSavedProductionRecords(productResponse)
@@ -173,7 +180,11 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
         if (!cancelled) {
           setProducts(loadedProducts)
           setEntries(loadedEntries.flat())
-          setHsnOptions(loadedHsnOptions)
+          setHsnOptions(
+            loadedHsnOptions.filter((option) =>
+              String(option.id).startsWith('HSN:')
+            )
+          )
           setCostElementOptions(loadedCostElementOptions)
           if (firstProduct) {
             setSelectedProductId(String(firstProduct.id))
@@ -250,6 +261,48 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
     setEditingProductId(String(product.id))
     setError('')
     setSuccess('')
+  }
+
+  const populateHsnDetails = async (
+    hsn: string,
+    form: HTMLFormElement
+  ) => {
+    const selected = hsnOptions.find(
+      (option) => option.label.replace(/^HSN - /, '') === hsn
+    )
+    if (!selected) return
+
+    const hsnId = String(selected.id).split(':')[1]
+    if (!hsnId) return
+
+    const record = await getModuleFormRecord('gl', 'hsn-masters', hsnId)
+    const payload = record.payload
+    const descriptionInput = form.querySelector<HTMLInputElement>(
+      '[name="description"]'
+    )
+    const gstRateInput = form.querySelector<HTMLInputElement>(
+      '[name="gstRate"]'
+    )
+    const uomInput = form.querySelector<HTMLInputElement>(
+      '[name="uom"]'
+    )
+    const matchingProduct = products.find((product) => product.hsn === hsn)
+
+    if (descriptionInput) {
+      descriptionInput.value = String(
+        payload.hsnDescription ?? selected.description ?? ''
+      )
+    }
+    if (gstRateInput) {
+      const cgst = Number(payload.cgstRate ?? 0)
+      const sgst = Number(payload.sgstRate ?? 0)
+      gstRateInput.value = String(
+        cgst + sgst || Number(selected.gstRate ?? 0)
+      )
+    }
+    if (uomInput && matchingProduct) {
+      uomInput.value = matchingProduct.uom ?? ''
+    }
   }
 
   const submitProduct = async (event: FormEvent<HTMLFormElement>) => {
@@ -483,11 +536,31 @@ const ProductionPage = ({ activeForm }: { activeForm?: ProductionForm } = {}) =>
                     name={field.name}
                     required={field.required ?? true}
                     defaultValue=""
+                    onChange={(event) => {
+                      if (field.name === 'hsn' && productFormRef.current) {
+                        void populateHsnDetails(
+                          event.currentTarget.value,
+                          productFormRef.current
+                        ).catch((loadError) => {
+                          setError(
+                            loadError instanceof Error
+                              ? loadError.message
+                              : 'Unable to load HSN details.'
+                          )
+                        })
+                      }
+                    }}
                   >
                     <option value="" disabled>
                       {field.name === 'hsn' ? 'Select HSN' : 'Select Cost Element'}
                     </option>
-                    {(field.name === 'hsn' ? hsnOptions : costElementOptions).map((option) => (
+                    {(field.name === 'hsn'
+                      ? hsnOptions.map((option) => ({
+                          id: option.id,
+                          label: option.label.replace(/^HSN - /, '')
+                        }))
+                      : costElementOptions
+                    ).map((option) => (
                       <option key={option.id} value={option.label}>{option.label}</option>
                     ))}
                   </select>

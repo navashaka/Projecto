@@ -17,7 +17,7 @@ export const VendorPage = () => (
     { name: 'email', label: 'Email ID', type: 'email' },
     { name: 'phone', label: 'Contact Number' },
     { name: 'contactPersonName', label: 'Contact Person Name' },
-    { name: 'streetNumber', label: 'Street' },
+    { name: 'streetNumber', label: 'Street/Area' },
     { name: 'streetName', label: 'Village / Town / District' },
     { name: 'city', label: 'City' },
     { name: 'state', label: 'State', type: 'select', lookup: 'states' },
@@ -44,8 +44,11 @@ export const AdvanceRequisitionPage = () => {
   return <ModuleDataPage module="purchase" title="Advance Requisition" fields={[
     { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
     { name: 'vendorId', label: 'Vendor ID', hidden: true },
-    { name: 'streetNumber', label: 'Street Number' },
-    { name: 'streetName', label: 'Street Name' },
+    { name: 'purchaseOrderNumber', label: 'Purchase Order Number', type: 'select', lookup: 'purchase-orders' },
+    { name: 'purchaseOrderId', label: 'Purchase Order ID', hidden: true },
+    { name: 'purchaseOrderDate', label: 'Purchase Order Date', type: 'date' },
+    { name: 'streetNumber', label: 'Street/Area' },
+    { name: 'streetName', label: 'Village / Town / District' },
     { name: 'city', label: 'City' },
     { name: 'state', label: 'State', type: 'select', lookup: 'states' },
     { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
@@ -53,9 +56,6 @@ export const AdvanceRequisitionPage = () => {
     { name: 'bankName', label: 'Bank Name' , section: 'Bank Details' },
     { name: 'accountNumber', label: 'Account Number' },
     { name: 'ifscCode', label: 'IFSC Code' },
-    { name: 'purchaseOrderNumber', label: 'Purchase Order Number', type: 'select', lookup: 'purchase-orders' },
-    { name: 'purchaseOrderId', label: 'Purchase Order ID', hidden: true },
-    { name: 'purchaseOrderDate', label: 'Purchase Order Date', type: 'date' },
     { name: 'priority', label: 'Priority', type: 'select', options: ['Low', 'Medium', 'High'] },
     { name: 'payBy', label: 'Pay By', type: 'date' },
     { name: 'PurchaseOrderValueBeforeGST', label: 'Purchase Order Value Before GST', type: 'number' },
@@ -78,15 +78,21 @@ type PurchasePageProps = {
 
 export const QuotationComparisonPage = ({ onSelectPage }: PurchasePageProps) => (
   <ModuleDataPage module="purchase" title="Quotation Comparison" fields={[
+    { name: 'quotationNumber', label: 'Quotation Number', required: false, hidden: true },
+    { name: 'quotationDate', label: 'Quotation date', type: 'date', defaultValue: quotationDateDefault, hidden: true },
+    { name: 'quotationDocument', label: 'Quotation Document', type: 'file', required: false, hidden: true },
+    { name: 'deliveryterms', label: 'Delivery Terms', hidden: true },
+    { name: 'paymentterms', label: 'Payment Terms', hidden: true },
+    { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions', hidden: true },
+  ]} itemFields={[
+    { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
     { name: 'quotationNumber', label: 'Quotation Number', readOnly: true, required: false },
     { name: 'quotationDate', label: 'Quotation date', type: 'date', defaultValue: quotationDateDefault },
     { name: 'quotationDocument', label: 'Quotation Document', type: 'file', required: false },
     { name: 'deliveryterms', label: 'Delivery Terms' },
     { name: 'paymentterms', label: 'Payment Terms' },
     { name: 'additionalTerms&Conditions', label: 'Additional Terms & Conditions' },
-  ]} itemFields={[
-    { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
-    { name: 'streetNumber', label: 'Street' },
+    { name: 'streetNumber', label: 'Street/Area' },
     { name: 'streetName', label: 'Village / Town / District' },
     { name: 'city', label: 'City' },
     { name: 'state', label: 'State', type: 'select', lookup: 'states' },
@@ -102,38 +108,49 @@ export const QuotationComparisonPage = ({ onSelectPage }: PurchasePageProps) => 
     { name: 'amount', label: 'Amount', type: 'number', readOnly: true },
     { name: 'tax', label: 'Tax', type: 'number', readOnly: true },
     { name: 'totalAmount', label: 'Total', type: 'number', readOnly: true },
-  ]} itemSectionTitle="Item Details" itemAddLabel="+ Add Vendor"
-    onCreatePurchaseOrder={(values) => {
-      const vendor = values.items[0] ?? {}
+  ]} itemSectionTitle="Vendor Details" itemAddLabel="+ Add Vendor"
+    onCreatePurchaseOrder={(values, itemIndex = 0) => {
+      const selected = values.items[itemIndex] ?? {}
+      const vendorItems = values.items.filter(
+        (item) =>
+          item.vendorname === selected.vendorname &&
+          Boolean(selected.vendorname)
+      )
+      const itemsForVendor =
+        vendorItems.length > 0 ? vendorItems : [selected]
+      const item = itemsForVendor[0] ?? {}
       onSelectPage?.({
         module: 'purchase',
         page: 'purchase-order',
         purchaseOrderPrefill: {
           fields: {
-            quotationNumber: values.fields.quotationNumber ?? '',
-            quotationDate: values.fields.quotationDate ?? '',
-            Deliveryterms: values.fields.deliveryterms ?? '',
-            Paymentterms: values.fields.paymentterms ?? '',
+            quotationNumber: item.quotationNumber ?? values.fields.quotationNumber ?? '',
+            quotationDate: item.quotationDate ?? values.fields.quotationDate ?? '',
+            quotationDocument: item.quotationDocument ?? '',
+            Deliveryterms: item.deliveryterms ?? values.fields.deliveryterms ?? '',
+            Paymentterms: item.paymentterms ?? values.fields.paymentterms ?? '',
             'additionalTerms&Conditions':
-              values.fields['additionalTerms&Conditions'] ?? '',
-            vendorname: vendor.vendorname ?? '',
-            streetNumber: vendor.streetNumber ?? '',
-            streetName: vendor.streetName ?? '',
-            city: vendor.city ?? '',
-            state: vendor.state ?? '',
-            country: vendor.country ?? '',
-            zipcode: vendor.zipcode ?? ''
+              item['additionalTerms&Conditions'] ??
+              values.fields['additionalTerms&Conditions'] ??
+              '',
+            vendorname: item.vendorname ?? '',
+            streetNumber: item.streetNumber ?? '',
+            streetName: item.streetName ?? '',
+            city: item.city ?? '',
+            state: item.state ?? '',
+            country: item.country ?? '',
+            zipcode: item.zipcode ?? ''
           },
-          items: values.items.map((item) => ({
-            item: item.item ?? '',
-            description: item.description ?? '',
-            quantity: item.quantity ?? '',
-            uom: item.uom ?? '',
-            rate: item.rate ?? '',
-            gstRate: item.gstRate ?? '',
-            amount: item.amount ?? '',
-            tax: item.tax ?? '',
-            totalAmount: item.totalAmount ?? ''
+          items: itemsForVendor.map((vendorItem) => ({
+            item: vendorItem.item ?? '',
+            description: vendorItem.description ?? '',
+            quantity: vendorItem.quantity ?? '',
+            uom: vendorItem.uom ?? '',
+            rate: vendorItem.rate ?? '',
+            gstRate: vendorItem.gstRate ?? '',
+            amount: vendorItem.amount ?? '',
+            tax: vendorItem.tax ?? '',
+            totalAmount: vendorItem.totalAmount ?? ''
           }))
         }
       })
@@ -151,9 +168,10 @@ export const PurchaseOrderPage = ({ initialValues }: PurchasePageProps) => (
     { name: 'indentDate', label: 'Indent date', type: 'date' },
     { name: 'quotationNumber', label: 'Quotation number', type: 'select', lookup: 'quotation-comparisons' },
     { name: 'quotationDate', label: 'Quotation date', type: 'date', readOnly: true },
+    { name: 'quotationDocument', label: 'Quotation Document', type: 'file', required: false },
     { name: 'vendorname', label: 'Vendor Name', type: 'select', lookup: 'vendors' },
     { name: 'vendorId', label: 'Vendor ID', hidden: true },
-    { name: 'streetNumber', label: 'Street Number' },
+    { name: 'streetNumber', label: 'Street/Area' },
     { name: 'streetName', label: 'Street Name' },
     { name: 'city', label: 'City' },
     { name: 'state', label: 'State', type: 'select', lookup: 'states' },

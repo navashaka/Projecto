@@ -4,7 +4,7 @@ import type { ModuleId } from '../types'
 const moduleLabels: Record<ModuleId, string> = {
   hr: 'Human Resources',
   gl: 'General Ledger',
-  ar: 'Accounts Receivable',
+  ar: 'AR/CRM',
   inventory: 'Inventory',
   purchase: 'Purchase',
   bank: 'Bank',
