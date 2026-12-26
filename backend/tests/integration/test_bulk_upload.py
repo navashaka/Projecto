@@ -1,5 +1,6 @@
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, time
+import json
 from pathlib import Path
 import tempfile
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import (
     Boolean,
     Column,
+    Computed,
     Date,
     DateTime,
     JSON,
@@ -21,6 +23,7 @@ from sqlalchemy import (
     func,
     insert,
     select,
+    update,
 )
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
@@ -296,16 +299,28 @@ def module_forms_client_and_session() -> Iterator[
                 "approved",
                 "status",
             },
+            "inventory_indent_items": {
+                "item_name",
+                "product",
+                "item_description",
+            },
             "inventory_gate_entries": {
                 "vendor_name",
                 "vendor_address",
                 "vendor_id",
+                "street_no",
+                "street_name",
+                "city",
+                "state",
+                "country",
+                "zip_code",
                 "total",
                 "creation",
                 "approved",
                 "status",
             },
             "inventory_gate_entry_items": {"amount"},
+            "inventory_goods_issue_sale_items": {"stock_item_id"},
             "inventory_material_receipt_notes": {
                 "gate_entry_date",
                 "gate_entry_time",
@@ -318,10 +333,15 @@ def module_forms_client_and_session() -> Iterator[
                 "checked",
                 "approved",
                 "status",
+                "gst",
+                "grand_total",
             },
             "inventory_material_receipt_note_items": {
+                "stock_item_id",
                 "amount",
                 "fg_product_id",
+                "gst",
+                "total_amount",
             },
             "inventory_delivery_challans": {
                 "total",
@@ -334,9 +354,15 @@ def module_forms_client_and_session() -> Iterator[
             },
             "inventory_delivery_challan_items": {"amount"},
             "inventory_delivery_challan_inwards": {
+                "purpose",
                 "job_worker",
                 "job_worker_id",
                 "vendor_address",
+                "street_name",
+                "city",
+                "state",
+                "country",
+                "district",
                 "total",
                 "gst",
                 "grand_total",
@@ -345,10 +371,14 @@ def module_forms_client_and_session() -> Iterator[
                 "approved",
                 "status",
             },
-            "inventory_delivery_challan_inward_items": {"amount"},
+            "inventory_delivery_challan_inward_items": {
+                "stock_item_id",
+                "amount",
+            },
             "purchase_vendor_creation": {
                 "street_no",
                 "street_name",
+                "district",
                 "city",
                 "state",
                 "country",
@@ -357,6 +387,11 @@ def module_forms_client_and_session() -> Iterator[
             "purchase_order": {
                 "purchase_order_no",
                 "purchase_order_date",
+            },
+            "pincodes": {
+                "country_id",
+                "state_name",
+                "district",
             },
             "ar_invoices": {
                 "gst",
@@ -375,7 +410,23 @@ def module_forms_client_and_session() -> Iterator[
                     if column_name == "form_payload"
                     else module_form_column_type(column_name)
                 )
-                columns.append(Column(column_name, column_type, nullable=True))
+                if (
+                    table_name == "inventory_delivery_challans"
+                    and column_name == "delivery_challan_no"
+                ):
+                    columns.append(
+                        Column(
+                            column_name,
+                            column_type,
+                            Computed(
+                                "'DC-' || printf('%06d', id)",
+                                persisted=True,
+                            ),
+                            nullable=False,
+                        )
+                    )
+                else:
+                    columns.append(Column(column_name, column_type, nullable=True))
             tables[table_name] = Table(table_name, metadata, *columns)
         metadata.create_all(engine)
 
@@ -383,12 +434,13 @@ def module_forms_client_and_session() -> Iterator[
             for table in tables.values():
                 values = {"id": 1}
                 for column in table.c:
-                    if column.name == "id":
+                    if column.name == "id" or column.computed is not None:
                         continue
                     if column.name == "form_payload":
                         values[column.name] = {}
                     elif isinstance(column.type, String) and (
                         column.name in {"name", "symbol", "account_number"}
+                        or column.name == "pincode"
                         or column.name == "department"
                         or column.name.endswith("_name")
                         or column.name.endswith("_code")
@@ -510,7 +562,7 @@ def test_hr_signature_upload_api(
     monkeypatch,
     tmp_path,
 ) -> None:
-    client, _ = module_forms_client_and_session
+    client, sessions = module_forms_client_and_session
     monkeypatch.setattr(
         "app.modules.module_forms.router.UPLOAD_DIRECTORY",
         tmp_path,
@@ -572,7 +624,25 @@ def test_each_generic_module_form_resource_persists(
 def test_inventory_multi_item_totals_and_gate_derivation(
     module_forms_client_and_session,
 ) -> None:
-    client, _ = module_forms_client_and_session
+    client, sessions = module_forms_client_and_session
+    with sessions() as db:
+        vendor_table = _table("purchase_vendor_creation", db.get_bind())
+        db.execute(
+            update(vendor_table)
+            .where(vendor_table.c.id == 1)
+            .values(
+                vendor_name="Test Vendor",
+                street_no="12",
+                street_name="Main Road",
+                city="Hyderabad",
+                state="Telangana",
+                country="India",
+                pin="500001",
+            )
+        )
+        db.commit()
+
+    before = datetime.now()
     gate_payload = {
         "gateNumber": "GE-TEST",
         "date": "2026-12-01",
@@ -585,8 +655,8 @@ def test_inventory_multi_item_totals_and_gate_derivation(
         "vehicleNumber": "AP01AA0001",
         "creation": "Yes",
         "items": [
-            {"item": "1", "quantity": "2", "rate": "5"},
-            {"item": "1", "quantity": "4", "rate": "5"},
+            {"item": "Manual Item 1", "quantity": "2", "rate": "5"},
+            {"item": "Manual Item 2", "quantity": "4", "rate": "5"},
         ],
     }
 
@@ -596,23 +666,33 @@ def test_inventory_multi_item_totals_and_gate_derivation(
     )
     assert gate_response.status_code == 201, gate_response.text
     gate = gate_response.json()
+    after = datetime.now()
+    assert gate["payload"]["gateNumber"].startswith("GE-")
+    assert gate["payload"]["gateNumber"] != "GE-TEST"
+    gate_date = datetime.fromisoformat(str(gate["payload"]["date"]))
+    assert before.date() <= gate_date.date() <= after.date()
+    gate_time = time.fromisoformat(str(gate["payload"]["entryTime"]))
+    assert before.replace(microsecond=0).time() <= gate_time <= after.time()
     assert gate["payload"]["total"] == 30
     assert gate["payload"]["vendorName"] == 1
+    assert gate["payload"]["streetNumber"] == "12"
+    assert gate["payload"]["streetName"] == "Main Road"
+    assert gate["payload"]["city"] == "Hyderabad"
+    assert gate["payload"]["state"] == "Telangana"
+    assert gate["payload"]["country"] == "India"
+    assert gate["payload"]["zipCode"] == "500001"
+    assert gate["payload"]["address"] == "12, Main Road, Hyderabad, Telangana, India, 500001"
     assert len(gate["payload"]["items"]) == 2
+    assert gate["payload"]["items"][0]["item"] == "Manual Item 1"
+    assert gate["payload"]["items"][1]["item"] == "Manual Item 2"
     assert [item["amount"] for item in gate["payload"]["items"]] == [10, 20]
 
+    mrn_before = datetime.now()
     mrn_payload = {
         "gateEntryNumber": str(gate["id"]),
         "purchaseOrderNumber": "1",
         "vendorInvoiceNumber": "OVERRIDE",
         "address": "Edited MRN Address",
-        "creation": "Yes",
-        "checked": "No",
-        "approved": "No",
-        "items": [
-            {"item": "1", "quantity": "2", "rate": "5", "fgProduct": "1"},
-            {"item": "1", "quantity": "4", "rate": "5", "fgProduct": "1"},
-        ],
     }
     mrn_response = client.post(
         "/api/v1/module-forms/inventory/material-receipt-notes",
@@ -620,18 +700,74 @@ def test_inventory_multi_item_totals_and_gate_derivation(
     )
     assert mrn_response.status_code == 201, mrn_response.text
     mrn = mrn_response.json()
-    assert mrn["payload"]["vendorInvoiceNumber"] == "VIN-1"
+    mrn_after = datetime.now()
+    assert mrn["payload"]["receiptNumber"].startswith("MRN-")
+    mrn_date = datetime.fromisoformat(str(mrn["payload"]["receiptDate"]))
+    assert mrn_before.date() <= mrn_date.date() <= mrn_after.date()
+    mrn_time = time.fromisoformat(str(mrn["payload"]["receiptTime"]))
+    assert mrn_before.replace(microsecond=0).time() <= mrn_time <= mrn_after.time()
+    assert mrn["payload"]["vendorInvoiceNumber"] == "OVERRIDE"
     assert mrn["payload"]["address"] == "Edited MRN Address"
     assert mrn["payload"]["purchaseOrderNumber"] == 1
     assert mrn["payload"]["total"] == 30
+    assert mrn["payload"]["gst"] == 0
+    assert mrn["payload"]["grandTotal"] == 30
     assert len(mrn["payload"]["items"]) == 2
+    assert mrn["payload"]["items"][0]["item"] == "Manual Item 1"
+    assert mrn["payload"]["items"][1]["item"] == "Manual Item 2"
+    assert not mrn["payload"].get("createdBy")
+    assert not mrn["payload"].get("approvedBy")
+
+    mrn_loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/material-receipt-notes/{mrn['id']}"
+    )
+    assert mrn_loaded_response.status_code == 200, mrn_loaded_response.text
+    mrn_loaded = mrn_loaded_response.json()["payload"]
+    assert mrn_loaded["total"] == 30
+    assert mrn_loaded["gst"] == 0
+    assert mrn_loaded["grandTotal"] == 30
+    assert mrn_loaded["items"][0]["item"] == "Manual Item 1"
+    assert mrn_loaded["items"][1]["item"] == "Manual Item 2"
+
+    mrn_update_response = client.put(
+        f"/api/v1/module-forms/inventory/material-receipt-notes/{mrn['id']}",
+        json={
+            "payload": {
+                **mrn_payload,
+                "createdBy": "Creator",
+                "items": [
+                    {
+                        "item": "Manual MRN Item",
+                        "quantity": "2",
+                        "rate": "5",
+                        "gst": "18",
+                        "fgProduct": "1",
+                    },
+                    {
+                        "item": "1",
+                        "quantity": "4",
+                        "rate": "5",
+                        "gst": "18",
+                        "fgProduct": "1",
+                    },
+                ],
+            }
+        },
+    )
+    assert mrn_update_response.status_code == 200, mrn_update_response.text
+    mrn_updated = mrn_update_response.json()
+    assert mrn_updated["payload"]["gst"] == 5.4
+    assert mrn_updated["payload"]["grandTotal"] == 35.4
+    assert mrn_updated["payload"]["items"][0]["item"] == "Manual MRN Item"
+    assert mrn_updated["payload"]["items"][0]["totalAmount"] == 11.8
+    assert mrn_updated["payload"]["createdBy"] == "Creator"
 
     update_response = client.put(
         f"/api/v1/module-forms/inventory/gate-entries/{gate['id']}",
         json={
             "payload": {
                 **gate_payload,
-                "items": [{"item": "1", "quantity": "3", "rate": "7"}],
+                "items": [{"item": "Updated Manual Item", "quantity": "3", "rate": "7"}],
             }
         },
     )
@@ -639,6 +775,358 @@ def test_inventory_multi_item_totals_and_gate_derivation(
     updated = update_response.json()
     assert updated["payload"]["total"] == 21
     assert len(updated["payload"]["items"]) == 1
+    assert updated["payload"]["items"][0]["item"] == "Updated Manual Item"
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/gate-entries/{gate['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    loaded = loaded_response.json()["payload"]
+    assert loaded["gateNumber"].startswith("GE-")
+    assert loaded["vendorName"] == 1
+    assert loaded["streetNumber"] == "12"
+    assert loaded["streetName"] == "Main Road"
+    assert loaded["city"] == "Hyderabad"
+    assert loaded["state"] == "Telangana"
+    assert loaded["country"] == "India"
+    assert loaded["zipCode"] == "500001"
+    assert loaded["total"] == 21
+    assert len(loaded["items"]) == 1
+    assert loaded["items"][0]["item"] == "Updated Manual Item"
+
+
+def test_delivery_challan_outward_generation_editability_and_totals(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    before = datetime.now()
+    payload = {
+        "challanNumber": "MANUAL-DC",
+        "challanDate": "2000-01-01",
+        "purpose": "Delivery",
+        "transporterName": "Transporter",
+        "vehicleNumber": "AP01AA0001",
+        "ewayBill": "Required",
+        "ewayBillNumber": "EWB-1",
+        "ewayBillDate": "2026-12-26",
+        "items": [
+            {
+                "item": "Manual DC Item",
+                "quantity": "2",
+                "rate": "5",
+                "gst": "18",
+                "vendorInvoiceNumber": "VIN-1",
+                "vendorInvoiceDate": "2026-12-01",
+            }
+        ],
+    }
+    response = client.post(
+        "/api/v1/module-forms/inventory/delivery-challans-outward",
+        json={"payload": payload},
+    )
+    after = datetime.now()
+    assert response.status_code == 201, response.text
+    record = response.json()
+    assert record["payload"]["challanNumber"].startswith("DC-")
+    assert record["payload"]["challanNumber"] != "MANUAL-DC"
+    challan_date = datetime.fromisoformat(
+        str(record["payload"]["challanDate"])
+    )
+    assert before.date() <= challan_date.date() <= after.date()
+    assert record["payload"]["purpose"] == "Delivery"
+    assert record["payload"]["transporterName"] == "Transporter"
+    assert record["payload"]["vehicleNumber"] == "AP01AA0001"
+    assert record["payload"]["ewayBill"] == "Required"
+    assert record["payload"]["ewayBillNumber"] == "EWB-1"
+    assert record["payload"]["total"] == 10
+    assert record["payload"]["gst"] == 1.8
+    assert record["payload"]["grandTotal"] == 11.8
+    assert record["payload"]["items"][0]["item"] == "Manual DC Item"
+    assert record["payload"]["items"][0]["amount"] == 10
+    assert record["payload"].get("createdBy", "") == ""
+    assert record["payload"].get("approvedBy", "") == ""
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/delivery-challans-outward/{record['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    loaded = loaded_response.json()["payload"]
+    assert loaded["total"] == 10
+    assert loaded["gst"] == 1.8
+    assert loaded["grandTotal"] == 11.8
+    assert loaded["items"][0]["item"] == "Manual DC Item"
+
+    update_response = client.put(
+        f"/api/v1/module-forms/inventory/delivery-challans-outward/{record['id']}",
+        json={
+            "payload": {
+                **payload,
+                "ewayBill": "Not Required",
+                "ewayBillNumber": "",
+                "ewayBillDate": "",
+                "createdBy": "Creator",
+                "approvedBy": "Approver",
+                "items": [
+                    {
+                        **payload["items"][0],
+                        "item": "Edited DC Item",
+                        "quantity": "3",
+                        "rate": "7",
+                    }
+                ],
+            }
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    updated = update_response.json()
+    assert updated["payload"]["total"] == 21
+    assert updated["payload"]["gst"] == 3.78
+    assert updated["payload"]["grandTotal"] == 24.78
+    assert updated["payload"]["challanDate"] == record["payload"]["challanDate"]
+    assert updated["payload"]["items"][0]["item"] == "Edited DC Item"
+    assert updated["payload"]["items"][0]["amount"] == 21
+    assert updated["payload"]["ewayBill"] == "Not Required"
+    assert updated["payload"].get("ewayBillNumber") in (None, "")
+    assert updated["payload"].get("ewayBillDate") in (None, "")
+    assert updated["payload"]["createdBy"] == "Creator"
+    assert updated["payload"]["approvedBy"] == "Approver"
+
+    bulk_response = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "module-form",
+                    "module": "inventory",
+                    "resource": "delivery-challans-outward",
+                    "payload": {
+                        "challanNumber": "IMPORT-DC",
+                        "challanDate": "2000-01-01",
+                        "purpose": "Jobwork",
+                        "ewayBill": "Not Required",
+                        "items": json.dumps(
+                            [
+                                {
+                                    "item": "Imported DC Item",
+                                    "quantity": "4",
+                                    "rate": "2.5",
+                                    "vendorInvoiceNumber": "VIN-2",
+                                    "vendorInvoiceDate": "2026-12-02",
+                                }
+                            ]
+                        ),
+                    },
+                }
+            ]
+        },
+    )
+    assert bulk_response.status_code == 201, bulk_response.text
+    assert bulk_response.json() == {"count": 1}
+    imported_response = client.get(
+        "/api/v1/module-forms/inventory/delivery-challans-outward"
+    )
+    assert imported_response.status_code == 200, imported_response.text
+    imported = next(
+        record["payload"]
+        for record in imported_response.json()
+        if record["payload"]["purpose"] == "Jobwork"
+    )
+    assert imported["challanNumber"].startswith("DC-")
+    assert imported["total"] == 10
+    assert imported["gst"] == 1.8
+    assert imported["grandTotal"] == 11.8
+    assert imported["items"][0]["item"] == "Imported DC Item"
+    assert imported["items"][0]["vendorInvoiceNumber"] == "VIN-2"
+
+
+def test_delivery_challan_inward_gate_details_gst_and_bulk_upload(
+    module_forms_client_and_session,
+) -> None:
+    client, sessions = module_forms_client_and_session
+    with sessions() as db:
+        vendor_table = _table("purchase_vendor_creation", db.get_bind())
+        db.execute(
+            update(vendor_table)
+            .where(vendor_table.c.id == 1)
+            .values(
+                vendor_name="Test Jobworker",
+                street_no="12",
+                street_name="Main Road",
+                city="Hyderabad",
+                state="Telangana",
+                country="India",
+                pin="500001",
+            )
+        )
+        for table_name, column_name, value in (
+            ("countries", "country", "India"),
+            ("states", "state", "Telangana"),
+            ("pincodes", "pincode", "500001"),
+        ):
+            reference_table = _table(table_name, db.get_bind())
+            db.execute(
+                update(reference_table)
+                .where(reference_table.c.id == 1)
+                .values({column_name: value})
+            )
+        pincode_table = _table("pincodes", db.get_bind())
+        db.execute(
+            update(pincode_table)
+            .where(pincode_table.c.id == 1)
+            .values(
+                country_id=1,
+                state_name="Telangana",
+                district="Ranga Reddy",
+                pincode="500001",
+            )
+        )
+        stock_table = _table("inventory_stock_items", db.get_bind())
+        db.execute(
+            update(stock_table)
+            .where(stock_table.c.id == 1)
+            .values(name="Manual Item 1", gst_rate=12)
+        )
+        db.execute(
+            insert(stock_table).values(id=2, name="Manual Item 2", gst_rate=5)
+        )
+        db.commit()
+
+    gate_response = client.post(
+        "/api/v1/module-forms/inventory/gate-entries",
+        json={
+            "payload": {
+                "vendorName": "1",
+                "vendorInvoiceNumber": "VIN-IN-1",
+                "vendorInvoiceDate": "2026-01-14",
+                "transporterName": "Test Transporter",
+                "vehicleNumber": "AP01AA0001",
+                "items": [
+                    {"item": "Manual Item 1", "quantity": "2", "rate": "5"},
+                    {"item": "Manual Item 2", "quantity": "4", "rate": "5"},
+                ],
+            }
+        },
+    )
+    assert gate_response.status_code == 201, gate_response.text
+
+    before = datetime.now()
+    response = client.post(
+        "/api/v1/module-forms/inventory/delivery-challans-inward",
+        json={
+            "payload": {
+                "challanNumber": "MANUAL-DCI",
+                "challanDate": "2000-01-01",
+                "purpose": "Jobwork",
+                "jobWorker": "1",
+                "ewayBill": "Not Required",
+                "createdBy": "",
+                "approvedBy": "",
+                "items": [
+                    {
+                        "item": "Manual Item 1",
+                        "quantity": "2",
+                        "rate": "5",
+                        "vendorInvoiceNumber": "VIN-IN-1",
+                        "vendorInvoiceDate": "2026-01-14",
+                    },
+                    {
+                        "item": "Manual Item 2",
+                        "quantity": "4",
+                        "rate": "5",
+                        "vendorInvoiceNumber": "VIN-IN-1",
+                        "vendorInvoiceDate": "2026-01-14",
+                    },
+                ],
+            }
+        },
+    )
+    after = datetime.now()
+    assert response.status_code == 201, response.text
+    record = response.json()
+    payload = record["payload"]
+    assert payload["challanNumber"].startswith("DCI-")
+    assert payload["challanNumber"] != "MANUAL-DCI"
+    challan_date = datetime.fromisoformat(str(payload["challanDate"]))
+    assert before.date() <= challan_date.date() <= after.date()
+    assert payload["jobWorker"] == 1
+    assert payload["streetNumber"] == "12"
+    assert payload["streetName"] == "Main Road"
+    assert payload["district"] == "Ranga Reddy"
+    assert payload["city"] == "Hyderabad"
+    assert payload["transporterName"] == "Test Transporter"
+    assert payload["vehicleNumber"] == "AP01AA0001"
+    assert payload["ewayBill"] == "Not Required"
+    assert payload["total"] == 30
+    assert payload["gst"] == 2.2
+    assert payload["grandTotal"] == 32.2
+    assert [item["gst"] for item in payload["items"]] == [12, 5]
+    assert [item["amount"] for item in payload["items"]] == [10, 20]
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/delivery-challans-inward/{record['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    loaded = loaded_response.json()["payload"]
+    assert loaded["items"][1]["item"] == "Manual Item 2"
+    assert loaded["grandTotal"] == 32.2
+
+    update_response = client.put(
+        f"/api/v1/module-forms/inventory/delivery-challans-inward/{record['id']}",
+        json={
+            "payload": {
+                **payload,
+                "zipCode": "500001",
+                "createdBy": "",
+                "approvedBy": "",
+                "items": [
+                    {
+                        "item": "Edited Manual Item",
+                        "quantity": "3",
+                        "rate": "7",
+                        "gst": "10",
+                        "vendorInvoiceNumber": "VIN-IN-1",
+                    }
+                ],
+            }
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    updated = update_response.json()["payload"]
+    assert updated["total"] == 21
+    assert updated["gst"] == 2.1
+    assert updated["grandTotal"] == 23.1
+    assert updated["items"][0]["item"] == "Edited Manual Item"
+    assert updated["createdBy"] == ""
+    assert updated["approvedBy"] == ""
+
+    imported_response = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "module-form",
+                    "module": "inventory",
+                    "resource": "delivery-challans-inward",
+                    "payload": {
+                        "purpose": "Delivery",
+                        "items": json.dumps(
+                            [
+                                {
+                                    "item": "Imported Inward Item",
+                                    "quantity": "2",
+                                    "rate": "5",
+                                    "gst": "10",
+                                    "vendorInvoiceNumber": "VIN-IN-1",
+                                }
+                            ]
+                        ),
+                    },
+                }
+            ]
+        },
+    )
+    assert imported_response.status_code == 201, imported_response.text
+    assert imported_response.json() == {"count": 1}
 
 
 def test_stock_item_hsn_sac_reflection_and_deduplication(
@@ -757,10 +1245,21 @@ def test_indent_confirmation_generates_number_and_server_timestamp(
                 "indentDate": "2000-01-01",
                 "indentTime": "00:00:00",
                 "department": "1",
-                "items": [{"item": "1", "quantity": "3"}],
+                "items": [
+                    {
+                        "product": "Product 1",
+                        "itemDescription": "Description 1",
+                        "quantity": "3",
+                    },
+                    {
+                        "product": "Product 2",
+                        "itemDescription": "Description 2",
+                        "quantity": "4",
+                    },
+                ],
                 "total": "30",
-                "creation": "Yes",
-                "approved": "No",
+                "creation": "",
+                "approved": "",
             }
         },
     )
@@ -775,7 +1274,24 @@ def test_indent_confirmation_generates_number_and_server_timestamp(
         f"before={before!r}, indent_date={indent_date!r}, after={after!r}"
     )
     assert record["payload"]["department"] == 1
-    assert len(record["payload"]["items"]) == 1
+    assert record["payload"]["creation"] == "1"
+    assert record["payload"]["approved"] == "0"
+    assert record["payload"]["total"] == 7
+    assert len(record["payload"]["items"]) == 2
+    assert record["payload"]["items"][1]["product"] == "Product 2"
+    assert record["payload"]["items"][1]["itemDescription"] == "Description 2"
+    indent_time = time.fromisoformat(str(record["payload"]["indentTime"]))
+    assert before.replace(microsecond=0).time() <= indent_time <= after.time()
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/indents/{record['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    loaded = loaded_response.json()["payload"]
+    assert loaded["total"] == 7
+    assert loaded["creation"] == "1"
+    assert loaded["approved"] == "0"
+    assert len(loaded["items"]) == 2
 
     with sessions() as db:
         table = _table("inventory_indents", db.get_bind())
@@ -784,6 +1300,152 @@ def test_indent_confirmation_generates_number_and_server_timestamp(
         ).mappings().one()
         assert saved["indent_no"] == record["payload"]["indentNumber"]
         assert before <= saved["indent_date"] <= after
+        assert saved["total"] == 7
+        assert saved["indent_time"] == indent_time
+        item_table = _table("inventory_indent_items", db.get_bind())
+        saved_items = db.execute(
+            select(item_table).where(item_table.c.indent_id == record["id"])
+            .order_by(item_table.c.id)
+        ).mappings().all()
+        assert saved_items[1]["product"] == "Product 2"
+        assert saved_items[1]["item_description"] == "Description 2"
+
+
+def test_goods_issue_uses_indent_items_department_lookup_and_persists_totals(
+    module_forms_client_and_session,
+) -> None:
+    client, sessions = module_forms_client_and_session
+    indent_response = client.post(
+        "/api/v1/module-forms/inventory/indents",
+        json={
+            "payload": {
+                "indentDate": "2026-12-01",
+                "department": "1",
+                "items": [
+                    {
+                        "product": "Copper Wire",
+                        "itemDescription": "2mm wire",
+                        "quantity": "2.5",
+                    },
+                    {
+                        "product": "Insulation Tape",
+                        "itemDescription": "Black tape",
+                        "quantity": "4",
+                    },
+                ],
+            }
+        },
+    )
+    assert indent_response.status_code == 201, indent_response.text
+    indent = indent_response.json()
+
+    indent_lookup = client.get(
+        "/api/v1/module-forms/inventory/lookups/indents"
+    )
+    department_lookup = client.get(
+        "/api/v1/module-forms/inventory/lookups/departments"
+    )
+    assert indent_lookup.status_code == 200
+    assert any(
+        option["id"] == indent["id"]
+        for option in indent_lookup.json()
+    )
+    assert department_lookup.status_code == 200
+    assert any(option["id"] == 1 for option in department_lookup.json())
+
+    issue_response = client.post(
+        "/api/v1/module-forms/inventory/goods-issues",
+        json={
+            "payload": {
+                "issueNumber": "GI-TEST-1",
+                "indentId": str(indent["id"]),
+                "department": "1",
+                "issueDate": "1999-01-01",
+                "items": [
+                    {
+                        "item": "Copper Wire",
+                        "itemDescription": "2mm wire",
+                        "quantity": "2.5",
+                    },
+                    {
+                        "item": "Insulation Tape",
+                        "itemDescription": "Black tape",
+                        "quantity": "4",
+                    },
+                ],
+            }
+        },
+    )
+    assert issue_response.status_code == 201, issue_response.text
+    issue = issue_response.json()
+    assert issue["payload"]["indentId"] == indent["id"]
+    assert str(issue["payload"]["issueDate"])[:10] == str(
+        indent["payload"]["indentDate"]
+    )[:10]
+    assert issue["payload"]["department"] == 1
+    assert issue["payload"]["totalQuantity"] == 6.5
+    assert issue["payload"]["items"] == [
+        {
+            "item": "Copper Wire",
+            "itemDescription": "2mm wire",
+            "quantity": 2.5,
+        },
+        {
+            "item": "Insulation Tape",
+            "itemDescription": "Black tape",
+            "quantity": 4,
+        },
+    ]
+    assert "createdBy" not in issue["payload"]
+    assert "approvedBy" not in issue["payload"]
+
+    update_response = client.put(
+        f"/api/v1/module-forms/inventory/goods-issues/{issue['id']}",
+        json={
+            "payload": {
+                "issueNumber": "GI-TEST-1",
+                "indentId": str(indent["id"]),
+                "department": "1",
+                "issueDate": "2026-12-01",
+                "createdBy": "",
+                "approvedBy": "",
+                "items": [
+                    {
+                        "item": "Copper Wire",
+                        "itemDescription": "2mm wire",
+                        "quantity": "3",
+                    },
+                    {
+                        "item": "Insulation Tape",
+                        "itemDescription": "Black tape",
+                        "quantity": "4",
+                    },
+                ],
+            }
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    assert update_response.json()["payload"]["totalQuantity"] == 7
+    assert len(update_response.json()["payload"]["items"]) == 2
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/goods-issues/{issue['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    loaded = loaded_response.json()["payload"]
+    assert loaded["totalQuantity"] == 7
+    assert loaded["items"][0]["item"] == "Copper Wire"
+    assert loaded["items"][0]["itemDescription"] == "2mm wire"
+    assert loaded["items"][0]["quantity"] == 3
+    with sessions() as db:
+        table = _table("inventory_goods_issue_items", db.get_bind())
+        saved_items = db.execute(
+            select(table)
+            .where(table.c.goods_issue_id == issue["id"])
+            .order_by(table.c.id)
+        ).mappings().all()
+        assert saved_items[0]["item_name"] == "Copper Wire"
+        assert saved_items[0]["quantity"] == 3
 
 
 def test_quotation_number_is_generated_when_blank_and_editable(
@@ -814,6 +1476,168 @@ def test_quotation_number_is_generated_when_blank_and_editable(
     assert generated.json()["payload"]["quotationNumber"].startswith("QUO-")
     assert manual.status_code == 201, manual.text
     assert manual.json()["payload"]["quotationNumber"] == "QT-MANUAL"
+
+
+def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    proforma_response = client.post(
+        "/api/v1/module-forms/ar/proforma-invoices",
+        json={
+            "payload": {
+                "proformaNumber": "",
+                "issueDate": "2026-12-22",
+                "invoiceType": "Goods",
+                "items": [
+                    {
+                        "item": "Copper Wire",
+                        "description": "2mm wire",
+                        "hsn": "8544",
+                        "quantity": "2",
+                        "rate": "10",
+                        "uom": "Mtr",
+                        "amount": "20",
+                        "gstrate": "5",
+                    },
+                    {
+                        "item": "Insulation Tape",
+                        "description": "Black tape",
+                        "hsn": "3919",
+                        "quantity": "3",
+                        "rate": "4",
+                        "uom": "Roll",
+                        "amount": "12",
+                        "gstrate": "18",
+                    },
+                ],
+            }
+        },
+    )
+    assert proforma_response.status_code == 201, proforma_response.text
+    proforma = proforma_response.json()
+
+    lookup_response = client.get(
+        "/api/v1/module-forms/inventory/lookups/proforma-invoices"
+    )
+    assert lookup_response.status_code == 200, lookup_response.text
+    assert any(
+        option["id"] == proforma["id"]
+        for option in lookup_response.json()
+    )
+
+    sale_payload = {
+        "saleNumber": str(proforma["id"]),
+        "saleOrderDate": "1999-01-01",
+        "createdBy": "",
+        "approvedBy": "",
+        "items": [
+            {
+                "item": "Copper Wire",
+                "description": "Updated wire description",
+                "quantity": "4",
+                "rate": "10",
+                "amount": "41",
+                "gstRate": "5",
+                "hsn": "8544",
+                "uom": "Mtr",
+            },
+            {
+                "item": "Insulation Tape",
+                "description": "Black tape",
+                "quantity": "3",
+                "rate": "4",
+                "amount": "12",
+                "gstRate": "18",
+                "hsn": "3919",
+                "uom": "Roll",
+            },
+        ],
+    }
+    response = client.post(
+        "/api/v1/module-forms/inventory/goods-issue-sales",
+        json={"payload": sale_payload},
+    )
+    assert response.status_code == 201, response.text
+    sale = response.json()
+    assert sale["payload"]["saleNumber"] == proforma["id"]
+    assert str(sale["payload"]["saleOrderDate"])[:10] == "2026-12-22"
+    assert sale["payload"]["totalQuantity"] == 7
+    assert sale["payload"]["createdBy"] == ""
+    assert sale["payload"]["approvedBy"] == ""
+    assert sale["payload"]["items"][0]["description"] == "Updated wire description"
+    assert sale["payload"]["items"][0]["amount"] == 41
+
+    update_response = client.put(
+        f"/api/v1/module-forms/inventory/goods-issue-sales/{sale['id']}",
+        json={
+            "payload": {
+                **sale_payload,
+                "items": [
+                    {
+                        **sale_payload["items"][0],
+                        "quantity": "5",
+                        "amount": "57",
+                    },
+                    sale_payload["items"][1],
+                ],
+            }
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    updated = update_response.json()["payload"]
+    assert updated["totalQuantity"] == 8
+    assert updated["items"][0]["quantity"] == 5
+    assert updated["items"][0]["amount"] == 57
+
+    loaded_response = client.get(
+        f"/api/v1/module-forms/inventory/goods-issue-sales/{sale['id']}"
+    )
+    assert loaded_response.status_code == 200, loaded_response.text
+    assert loaded_response.json()["payload"]["items"] == updated["items"]
+
+    invoice_response = client.post(
+        "/api/v1/module-forms/ar/invoices",
+        json={
+            "payload": {
+                "invoiceDate": "2026-12-23",
+                "invoiceType": "Goods",
+                "proformaInvoiceNumber": str(proforma["id"]),
+                "items": [
+                    {
+                        "serialNumber": "1",
+                        "item": "Copper Wire",
+                        "description": "Updated wire description",
+                        "quantity": "5",
+                        "rate": "10",
+                        "uom": "Mtr",
+                        "value": "50",
+                        "gstrate": "5",
+                        "gst": "2.5",
+                        "totalAmount": "52.5",
+                        "inventoryIssueId": str(sale["id"]),
+                    },
+                    {
+                        "serialNumber": "2",
+                        "item": "Insulation Tape",
+                        "description": "Black tape",
+                        "quantity": "3",
+                        "rate": "4",
+                        "uom": "Roll",
+                        "value": "12",
+                        "gstrate": "18",
+                        "gst": "2.16",
+                        "totalAmount": "14.16",
+                        "inventoryIssueId": str(sale["id"]),
+                    },
+                ],
+            }
+        },
+    )
+    assert invoice_response.status_code == 201, invoice_response.text
+    invoice = invoice_response.json()
+    assert invoice["payload"]["items"][0]["inventoryIssueId"] == sale["id"]
+    assert invoice["payload"]["items"][0]["quantity"] == 5
 
 
 def test_proforma_number_is_generated_without_oc_number(

@@ -81,12 +81,14 @@ FORMS: dict[str, dict[str, FormConfig]] = {
             aliases={
                 "indentNumber": "indent_no",
                 "indentDate": "indent_date",
+                "indentTime": "indent_time",
                 "department": "department_id",
-                "estimatedTotal": "total",
+                "total": "total",
             },
             lookups={"department": ("hr_designations", "department")},
             children=("inventory_indent_items", "indent_id", {
-                "item": "stock_item_id",
+                "product": "product",
+                "itemDescription": "item_description",
                 "quantity": "quantity",
             }),
             auto_number=("indent_no", "IND-"),
@@ -109,17 +111,19 @@ FORMS: dict[str, dict[str, FormConfig]] = {
             },
             lookups={"vendorName": ("purchase_vendor_creation", "vendor_name")},
             children=("inventory_gate_entry_items", "gate_entry_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
                 "quantity": "quantity",
                 "rate": "rate",
                 "amount": "amount",
             }),
+            auto_number=("gate_entry_no", "GE-"),
         ),
         "material-receipt-notes": FormConfig(
             table="inventory_material_receipt_notes",
             aliases={
                 "receiptNumber": "mrn_no",
                 "receiptDate": "mrn_date",
+                "receiptTime": "mrn_time",
                 "entryDate": "gate_entry_date",
                 "entryTime": "gate_entry_time",
                 "vendorInvoiceNumber": "vendor_invoice_no",
@@ -139,10 +143,12 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "purchaseOrderNumber": ("purchase_order", "purchase_order_no"),
             },
             children=("inventory_material_receipt_note_items", "mrn_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
                 "quantity": "quantity",
                 "rate": "rate",
                 "amount": "amount",
+                "gst": "gst",
+                "totalAmount": "total_amount",
                 "fgProduct": "fg_product_id",
             }),
             auto_number=("mrn_no", "MRN-"),
@@ -156,16 +162,21 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "workOrderDate": "work_order_date",
                 "jobWorker": "job_worker_id",
                 "address": "vendor_address",
-                "TransporterName": "transporter_name",
+                "transporterName": "transporter_name",
                 "vehicleNumber": "vehicle_no",
                 "ewayBill": "eway_bill_required",
                 "ewayBillNumber": "eway_bill_no",
                 "streetNumber": "street_no",
                 "zipCode": "zip_code",
             },
-            lookups={"jobWorker": ("purchase_vendor_creation", "vendor_name")},
+            lookups={
+                "jobWorker": ("purchase_vendor_creation", "vendor_name"),
+                "country": ("countries", "country"),
+                "state": ("states", "state"),
+                "zipCode": ("pincodes", "pincode"),
+            },
             children=("inventory_delivery_challan_inward_items", "delivery_challan_inward_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
                 "quantity": "quantity",
                 "rate": "rate",
                 "gst": "gst",
@@ -173,19 +184,20 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "vendorInvoiceNumber": "vendor_invoice_no",
                 "vendorInvoiceDate": "vendor_invoice_date",
             }),
+            auto_number=("delivery_challan_no", "DCI-"),
         ),
         "delivery-challans-outward": FormConfig(
             table="inventory_delivery_challans",
             aliases={
                 "challanNumber": "delivery_challan_no",
                 "challanDate": "delivery_challan_date",
-                "TransporterName": "transporter_name",
+                "transporterName": "transporter_name",
                 "vehicleNumber": "vehicle_no",
                 "ewayBill": "eway_bill_required",
                 "ewayBillNumber": "eway_bill_no",
             },
             children=("inventory_delivery_challan_items", "delivery_challan_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
                 "quantity": "quantity",
                 "rate": "rate",
                 "gst": "gst",
@@ -193,21 +205,42 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "vendorInvoiceNumber": "vendor_invoice_no",
                 "vendorInvoiceDate": "vendor_invoice_date",
             }),
+            auto_number=("delivery_challan_no", "DC-"),
         ),
         "goods-issues": FormConfig(
             table="inventory_goods_issues",
-            aliases={"issueDate": "indent_date", "indentId": "indent_id"},
-            lookups={"indentId": ("inventory_indents", "indent_no")},
+            aliases={
+                "issueDate": "indent_date",
+                "indentId": "indent_id",
+                "department": "department_id",
+            },
+            lookups={
+                "indentId": ("inventory_indents", "indent_no"),
+                "department": ("hr_designations", "department"),
+            },
             children=("inventory_goods_issue_items", "goods_issue_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
+                "itemDescription": "item_description",
                 "quantity": "quantity",
             }),
         ),
         "goods-issue-sales": FormConfig(
             table="inventory_goods_issue_sales",
+            aliases={
+                "saleNumber": "sale_order_id",
+            },
+            lookups={
+                "saleNumber": ("ar_proforma_invoices", "proforma_invoice_no"),
+            },
             children=("inventory_goods_issue_sale_items", "goods_issue_sale_id", {
-                "item": "stock_item_id",
+                "item": "item_name",
+                "description": "description",
                 "quantity": "quantity",
+                "rate": "rate",
+                "amount": "amount",
+                "gstRate": "gst_rate",
+                "hsn": "hsn",
+                "uom": "uom",
                 "costElementId": "cost_element_id",
             }),
         ),
@@ -373,6 +406,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "gstrate": "gst_rate",
                 "gst": "tax",
                 "totalAmount": "total_amount",
+                "inventoryIssueId": "inventory_issue_id",
             }),
             auto_number=("invoice_no", "INV-"),
         ),
@@ -588,6 +622,7 @@ LOOKUP_MODULES = {
         "units",
         "gate-entries",
         "indents",
+        "proforma-invoices",
         "accounts",
         "vendors",
         "purchase-orders",
@@ -829,7 +864,14 @@ def _apply_inventory_values(
             values["bom"] = _parse_value(payload["bom"], _table("inventory_stock_items", db.get_bind()).c.bom)
 
     if resource == "indents":
-        values["indent_date"] = datetime.now()
+        now = datetime.now()
+        values["indent_date"] = now
+        values["indent_time"] = now.time().replace(microsecond=0)
+
+    if resource == "gate-entries":
+        now = datetime.now()
+        values["entry_date"] = now.date()
+        values["entry_time"] = now.time().replace(microsecond=0)
 
     if resource == "gate-entries" and values.get("vendor_id"):
         vendor_table = _table("purchase_vendor_creation", db.get_bind())
@@ -856,6 +898,16 @@ def _apply_inventory_values(
         gate_table = _table("inventory_gate_entries", db.get_bind())
         if "vendor_name" in gate_table.c:
             values["vendor_name"] = vendor["vendor_name"]
+        for column_name, vendor_column in (
+            ("street_no", "street_no"),
+            ("street_name", "street_name"),
+            ("city", "city"),
+            ("state", "state"),
+            ("country", "country"),
+            ("zip_code", "pin"),
+        ):
+            if column_name in gate_table.c:
+                values.setdefault(column_name, vendor.get(vendor_column))
         if not payload.get("address"):
             values["vendor_address"] = ", ".join(
                 str(value)
@@ -870,12 +922,27 @@ def _apply_inventory_values(
                 if value
             )
 
+    if resource == "goods-issues" and values.get("indent_id"):
+        indent_table = _table("inventory_indents", db.get_bind())
+        indent_date = db.execute(
+            select(indent_table.c.indent_date).where(
+                indent_table.c.id == values["indent_id"]
+            )
+        ).scalar_one_or_none()
+        if indent_date is not None:
+            values["indent_date"] = (
+                indent_date.date()
+                if isinstance(indent_date, datetime)
+                else indent_date
+            )
+
     if resource == "delivery-challans-inward" and values.get("job_worker_id"):
         vendor_table = _table("purchase_vendor_creation", db.get_bind())
         vendor_column_names = (
             "vendor_name",
             "street_no",
             "street_name",
+            "district",
             "city",
             "state",
             "country",
@@ -895,12 +962,56 @@ def _apply_inventory_values(
         inward_table = _table("inventory_delivery_challan_inwards", db.get_bind())
         if "job_worker" in inward_table.c:
             values["job_worker"] = worker["vendor_name"]
-        if not payload.get("address"):
+        if values.get("purpose") == "Jobwork":
+            for column_name, vendor_column in (
+                ("street_no", "street_no"),
+                ("street_name", "street_name"),
+                ("district", "district"),
+                ("city", "city"),
+                ("state", "state"),
+                ("country", "country"),
+                ("zip_code", "pin"),
+            ):
+                if column_name in inward_table.c:
+                    values.setdefault(column_name, worker.get(vendor_column))
+            if not values.get("district") and "district" in inward_table.c:
+                pin = worker.get("pin") or values.get("zip_code")
+                state = worker.get("state") or values.get("state")
+                country = worker.get("country") or values.get("country")
+                pincode_table = _table("pincodes", db.get_bind())
+                if (
+                    pin
+                    and state
+                    and "pincode" in pincode_table.c
+                    and "state_name" in pincode_table.c
+                    and "district" in pincode_table.c
+                ):
+                    query = select(pincode_table.c.district).where(
+                        pincode_table.c.pincode == str(pin),
+                        pincode_table.c.state_name == state,
+                    )
+                    if country and "country_id" in pincode_table.c:
+                        country_table = _table("countries", db.get_bind())
+                        if "country" in country_table.c:
+                            country_id = db.execute(
+                                select(country_table.c.id).where(
+                                    country_table.c.country == country
+                                )
+                            ).scalar_one_or_none()
+                            if country_id is not None:
+                                query = query.where(
+                                    pincode_table.c.country_id == country_id
+                                )
+                    district = db.execute(query.limit(1)).scalar_one_or_none()
+                    if district:
+                        values["district"] = district
+        if values.get("purpose") == "Jobwork" and not payload.get("address"):
             values["vendor_address"] = ", ".join(
                 str(value)
                 for value in (
                     worker.get("street_no"),
                     worker.get("street_name"),
+                    worker.get("district"),
                     worker.get("city"),
                     worker.get("state"),
                     worker.get("country"),
@@ -909,7 +1020,46 @@ def _apply_inventory_values(
                 if value
             )
 
+    if resource == "delivery-challans-inward":
+        raw_items = payload.get("items")
+        if isinstance(raw_items, str) and raw_items.strip():
+            try:
+                item_payloads = json.loads(raw_items)
+            except json.JSONDecodeError as error:
+                raise ValueError("items must contain a valid JSON array") from error
+        else:
+            item_payloads = raw_items
+        if isinstance(item_payloads, list):
+            invoice_number = next(
+                (
+                    str(item.get("vendorInvoiceNumber")).strip()
+                    for item in item_payloads
+                    if isinstance(item, dict)
+                    and item.get("vendorInvoiceNumber") not in (None, "")
+                ),
+                "",
+            )
+            if invoice_number:
+                gate_table = _table("inventory_gate_entries", db.get_bind())
+                gate = db.execute(
+                    select(gate_table)
+                    .where(gate_table.c.vendor_invoice_no == invoice_number)
+                    .order_by(gate_table.c.id.desc())
+                    .limit(1)
+                ).mappings().first()
+                if gate is None:
+                    raise ValueError(
+                        "Vendor invoice does not match an existing Gate Entry record"
+                    )
+                if not values.get("transporter_name"):
+                    values["transporter_name"] = gate.get("transporter_name")
+                if not values.get("vehicle_no"):
+                    values["vehicle_no"] = gate.get("vehicle_no")
+
     if resource == "material-receipt-notes":
+        now = datetime.now()
+        values["mrn_date"] = now.date()
+        values["mrn_time"] = now.time().replace(microsecond=0)
         gate_entry_id = values.get("gate_entry_id")
         if gate_entry_id:
             gate_entry = _table("inventory_gate_entries", db.get_bind())
@@ -918,15 +1068,16 @@ def _apply_inventory_values(
             ).mappings().one_or_none()
             if gate is None:
                 raise ValueError("Gate entry does not match an existing record")
-            values.update(
-                gate_entry_date=gate["entry_date"],
-                gate_entry_time=gate["entry_time"],
-                vendor_invoice_no=gate["vendor_invoice_no"],
-                vendor_invoice_date=gate["vendor_invoice_date"],
-                vendor_name=gate.get("vendor_name"),
-                transporter_name=gate["transporter_name"],
-                vehicle_no=gate["vehicle_no"],
-            )
+            for column_name, gate_column in (
+                ("gate_entry_date", "entry_date"),
+                ("gate_entry_time", "entry_time"),
+                ("vendor_invoice_no", "vendor_invoice_no"),
+                ("vendor_invoice_date", "vendor_invoice_date"),
+                ("vendor_name", "vendor_name"),
+                ("transporter_name", "transporter_name"),
+                ("vehicle_no", "vehicle_no"),
+            ):
+                values.setdefault(column_name, gate.get(gate_column))
             if not payload.get("address"):
                 values["vendor_address"] = gate.get("vendor_address") or ", ".join(
                     str(value)
@@ -940,11 +1091,23 @@ def _apply_inventory_values(
                     )
                     if value
                 )
+            for column_name, gate_column in (
+                ("street_no", "street_no"),
+                ("street_name", "street_name"),
+                ("city", "city"),
+                ("state", "state"),
+                ("country", "country"),
+                ("zip_code", "zip_code"),
+            ):
+                if column_name in _table(
+                    "inventory_material_receipt_notes", db.get_bind()
+                ).c:
+                    values.setdefault(column_name, gate.get(gate_column))
             if not payload.get("items"):
                 gate_entry_items = _table("inventory_gate_entry_items", db.get_bind())
                 payload["items"] = [
                     {
-                        "item": row["stock_item_id"],
+                        "item": row.get("item_name") or row["stock_item_id"],
                         "quantity": row["quantity"],
                         "rate": row["rate"],
                     }
@@ -967,7 +1130,26 @@ def _apply_inventory_values(
             if "purchase_order_no" in mrn_table.c:
                 values["purchase_order_no"] = order.get("purchase_order_no")
             if "purchase_order_date" in mrn_table.c:
-                values["purchase_order_date"] = order.get("purchase_order_date")
+                values.setdefault(
+                    "purchase_order_date", order.get("purchase_order_date")
+                )
+
+    if resource == "goods-issue-sales" and values.get("sale_order_id"):
+        proforma_invoices = _table("ar_proforma_invoices", db.get_bind())
+        proforma = db.execute(
+            select(proforma_invoices).where(
+                proforma_invoices.c.id == values["sale_order_id"]
+            )
+        ).mappings().one_or_none()
+        if proforma is None:
+            raise ValueError("Sale order does not match an existing Proforma Invoice")
+        issue_date = proforma.get("proforma_invoice_date")
+        if issue_date is not None:
+            supplemental = values.get("form_payload") or {}
+            values["form_payload"] = {
+                **supplemental,
+                "saleOrderDate": issue_date.isoformat()[:10],
+            }
 
 def _db_values(
     payload: dict[str, Any],
@@ -984,7 +1166,11 @@ def _db_values(
     for key, value in payload.items():
         if key == "items" or key in child_fields:
             continue
-        if config.table == "inventory_indents" and key == "indentTime":
+        if (
+            config.table == "inventory_indents"
+            and key in {"creation", "approved"}
+            and value in (None, "")
+        ):
             continue
         column_name = aliases.get(key, _to_snake_case(key))
         if column_name == "id":
@@ -1006,7 +1192,21 @@ def _db_values(
             lookup_table_name, lookup_column = config.lookups[key]
             lookup_table = _table(lookup_table_name, db.get_bind())
             target_type = table.c[column_name].type.python_type
-            if str(value).isdigit():
+            pincode_match = None
+            if (
+                config.table == "inventory_delivery_challan_inwards"
+                and key == "zipCode"
+                and lookup_table_name == "pincodes"
+                and lookup_column == "pincode"
+            ):
+                pincode_match = db.execute(
+                    select(lookup_table.c.id, lookup_table.c.pincode)
+                    .where(lookup_table.c.pincode == value)
+                    .limit(1)
+                ).one_or_none()
+            if pincode_match is not None and target_type is not int:
+                match = pincode_match[1]
+            elif str(value).isdigit():
                 lookup_id = int(value)
                 label = db.execute(
                     select(lookup_table.c[lookup_column]).where(lookup_table.c.id == lookup_id)
@@ -1118,6 +1318,13 @@ def _read_payload(record: dict[str, Any], config: FormConfig, db: Session) -> di
                 value = "Yes" if value else "No"
             if target == "hsnSacType":
                 value = {"HSN": "Goods - HSN", "SAC": "Services - SAC"}.get(value, value)
+            if config.table in {
+                "inventory_delivery_challans",
+                "inventory_delivery_challan_inwards",
+            } and target == "ewayBill":
+                value = {"Yes": "Required", "No": "Not Required"}.get(
+                    value, value
+                )
             if target == "Activity":
                 value = {
                     "Manufacturer": "Manufacturing",
@@ -1140,10 +1347,45 @@ def _read_payload(record: dict[str, Any], config: FormConfig, db: Session) -> di
             for key, column_name in child_aliases.items():
                 if column_name in child and child[column_name] is not None:
                     item_payload[key] = child[column_name]
+            if config.table == "inventory_indents" and not item_payload.get("product"):
+                item_payload["product"] = child.get("item_name")
+            if (
+                config.table == "inventory_goods_issues"
+                and not item_payload.get("item")
+                and child.get("stock_item_id")
+            ):
+                stock_items = _table("inventory_stock_items", db.get_bind())
+                item_payload["item"] = db.execute(
+                    select(stock_items.c.name).where(
+                        stock_items.c.id == child["stock_item_id"]
+                    )
+                ).scalar_one_or_none()
+            if (
+                config.table == "inventory_goods_issue_sales"
+                and not item_payload.get("item")
+                and child.get("stock_item_id")
+            ):
+                stock_items = _table("inventory_stock_items", db.get_bind())
+                item_payload["item"] = db.execute(
+                    select(stock_items.c.name).where(
+                        stock_items.c.id == child["stock_item_id"]
+                    )
+                ).scalar_one_or_none()
+            if (
+                config.table == "inventory_delivery_challans"
+                and not item_payload.get("item")
+            ):
+                item_payload["item"] = child.get("item_name")
             item_payloads.append(item_payload)
         if item_payloads:
             payload["items"] = item_payloads
             for key, column_name in child_aliases.items():
+                if config.table == "inventory_material_receipt_notes" and key == "gst":
+                    continue
+                if config.table == "inventory_delivery_challan_inwards" and key == "gst":
+                    continue
+                if config.table == "inventory_delivery_challans" and key == "gst":
+                    continue
                 if key in item_payloads[0]:
                     payload[key] = item_payloads[0][key]
 
@@ -1191,14 +1433,112 @@ def _insert_children(payload: dict[str, Any], config: FormConfig, record_id: Any
         ]
     if not item_payloads:
         item_payloads = [payload]
-    if config.table.startswith("inventory_") and not item_payloads[0].get("item"):
+    if config.table == "inventory_indents":
+        for item_index, item_payload in enumerate(item_payloads, start=1):
+            if not item_payload.get("product") or not item_payload.get(
+                "itemDescription"
+            ):
+                raise ValueError(
+                    f"Item row {item_index} requires product and item description"
+                )
+    elif config.table == "inventory_goods_issues":
+        for item_index, item_payload in enumerate(item_payloads, start=1):
+            if not str(item_payload.get("item") or "").strip():
+                raise ValueError(f"Item row {item_index} requires an item selected from the Indent")
+    elif config.table.startswith("inventory_") and not item_payloads[0].get("item"):
         raise ValueError("At least one inventory item row is required")
 
     for item_index, item_payload in enumerate(item_payloads, start=1):
         values: dict[str, Any] = {foreign_key: record_id}
+        master_gst_rate = None
         for key, column_name in child_aliases.items():
             raw_value = item_payload.get(key)
             if raw_value in (None, ""):
+                continue
+            if config.table == "inventory_delivery_challan_inwards" and key == "item":
+                item_text = str(raw_value)
+                stock_items = _table("inventory_stock_items", db.get_bind())
+                stock_item = None
+                if item_text.isdigit():
+                    stock_item = db.execute(
+                        select(stock_items).where(
+                            stock_items.c.id == int(item_text)
+                        )
+                    ).mappings().one_or_none()
+                if stock_item is None and "name" in stock_items.c:
+                    matches = db.execute(
+                        select(stock_items)
+                        .where(stock_items.c.name == item_text)
+                        .limit(2)
+                    ).mappings().all()
+                    if len(matches) == 1:
+                        stock_item = matches[0]
+                if stock_item is not None:
+                    values["stock_item_id"] = stock_item["id"]
+                    values["item_name"] = stock_item.get("name") or item_text
+                    master_gst_rate = stock_item.get("gst_rate")
+                else:
+                    values["item_name"] = item_text
+                continue
+            if (
+                config.table
+                in {
+                    "inventory_material_receipt_notes",
+                    "inventory_delivery_challans",
+                }
+                and key == "item"
+            ):
+                item_text = str(raw_value)
+                if item_text.isdigit():
+                    stock_items = _table("inventory_stock_items", db.get_bind())
+                    item_id = db.execute(
+                        select(stock_items.c.id).where(
+                            stock_items.c.id == int(item_text)
+                        )
+                    ).scalar_one_or_none()
+                    if item_id is not None:
+                        values["stock_item_id"] = item_id
+                        continue
+                values["item_name"] = item_text
+                continue
+            if config.table == "inventory_indents" and key == "item":
+                item_text = str(raw_value)
+                if item_text.isdigit():
+                    stock_items = _table("inventory_stock_items", db.get_bind())
+                    item_id = db.execute(
+                        select(stock_items.c.id).where(
+                            stock_items.c.id == int(item_text)
+                        )
+                    ).scalar_one_or_none()
+                    if item_id is not None:
+                        values["stock_item_id"] = item_id
+                        continue
+                values["item_name"] = item_text
+                continue
+            if config.table == "inventory_goods_issues" and key == "item":
+                values["item_name"] = str(raw_value).strip()
+                continue
+            if config.table == "inventory_goods_issue_sales" and key == "item":
+                item_text = str(raw_value).strip()
+                values["item_name"] = item_text
+                stock_items = _table("inventory_stock_items", db.get_bind())
+                if item_text.isdigit():
+                    stock_item_id = db.execute(
+                        select(stock_items.c.id).where(
+                            stock_items.c.id == int(item_text)
+                        )
+                    ).scalar_one_or_none()
+                else:
+                    stock_matches = db.execute(
+                        select(stock_items.c.id)
+                        .where(stock_items.c.name == item_text)
+                        .limit(2)
+                    ).scalars().all()
+                    stock_item_id = (
+                        stock_matches[0] if len(stock_matches) == 1 else None
+                    )
+                if stock_item_id is not None:
+                    values["stock_item_id"] = stock_item_id
                 continue
             if key in {"item", "fgProduct"} and column_name in {
                 "stock_item_id",
@@ -1218,10 +1558,36 @@ def _insert_children(payload: dict[str, Any], config: FormConfig, record_id: Any
                 raw_value = item_id
             values[column_name] = _parse_value(raw_value, child_table.c[column_name])
 
-        if "amount" in child_table.c and "quantity" in values and "rate" in values:
+        if (
+            config.table != "inventory_goods_issue_sales"
+            and "amount" in child_table.c
+            and "quantity" in values
+            and "rate" in values
+        ):
             values["amount"] = (
                 Decimal(str(values["quantity"])) * Decimal(str(values["rate"]))
             ).quantize(Decimal("0.01"))
+            if "gst" in child_table.c:
+                if config.table == "inventory_delivery_challans":
+                    values["gst"] = Decimal("18")
+                elif config.table == "inventory_delivery_challan_inwards":
+                    gst_rate = item_payload.get("gst")
+                    if gst_rate in (None, ""):
+                        gst_rate = master_gst_rate
+                    if gst_rate is None:
+                        raise ValueError(
+                            f"Item row {item_index} needs a GST rate or a unique matching stock item with a GST rate"
+                        )
+                    values["gst"] = _parse_value(gst_rate, child_table.c.gst)
+                else:
+                    values["gst"] = _parse_value(
+                        item_payload.get("gst"), child_table.c.gst
+                    )
+            if "total_amount" in child_table.c:
+                values["total_amount"] = (
+                    values["amount"]
+                    + values["amount"] * Decimal(str(values.get("gst") or 0)) / Decimal("100")
+                ).quantize(Decimal("0.01"))
 
         for column in child_table.c:
             if (
@@ -1247,6 +1613,53 @@ def _calculate_inventory_totals(
     child_name, foreign_key, _ = config.children
     child_table = _table(child_name, db.get_bind())
     parent_table = _table(config.table, db.get_bind())
+    if config.table in {
+        "inventory_goods_issues",
+        "inventory_goods_issue_sales",
+    }:
+        if "form_payload" not in parent_table.c:
+            return
+        rows = db.execute(
+            select(child_table).where(child_table.c[foreign_key] == record_id)
+        ).mappings().all()
+        total_quantity = sum(
+            (Decimal(str(row["quantity"] or 0)) for row in rows),
+            Decimal("0"),
+        ).quantize(Decimal("0.001"))
+        existing_payload = db.execute(
+            select(parent_table.c.form_payload).where(
+                parent_table.c.id == record_id
+            )
+        ).scalar_one_or_none() or {}
+        db.execute(
+            update(parent_table)
+            .where(parent_table.c.id == record_id)
+            .values(
+                form_payload={
+                    **existing_payload,
+                    "totalQuantity": float(total_quantity),
+                }
+            )
+        )
+        return
+    if config.table == "inventory_indents":
+        rows = db.execute(
+            select(child_table).where(child_table.c[foreign_key] == record_id)
+        ).mappings().all()
+        values: dict[str, Any] = {}
+        if "total" in parent_table.c and "quantity" in child_table.c:
+            values["total"] = sum(
+                (Decimal(str(row["quantity"] or 0)) for row in rows),
+                Decimal("0"),
+            ).quantize(Decimal("0.01"))
+        if values:
+            db.execute(
+                update(parent_table)
+                .where(parent_table.c.id == record_id)
+                .values(**values)
+            )
+        return
+
     amount_column = (
         "amount"
         if "amount" in child_table.c
@@ -1266,23 +1679,28 @@ def _calculate_inventory_totals(
     if "total" in parent_table.c:
         values["total"] = total
     if "gst" in parent_table.c:
-        gst_values = []
-        for row in rows:
-            if "tax" in child_table.c:
-                gst_values.append(Decimal(str(row["tax"] or 0)))
-            elif "gst" in child_table.c:
-                gst_values.append(
-                    Decimal(str(row[amount_column] or 0))
-                    * Decimal(str(row["gst"] or 0))
-                    / Decimal("100")
-                )
-            elif "gst_rate" in child_table.c:
-                gst_values.append(
-                    Decimal(str(row[amount_column] or 0))
-                    * Decimal(str(row["gst_rate"] or 0))
-                    / Decimal("100")
-                )
-        gst = sum(gst_values, Decimal("0")).quantize(Decimal("0.01"))
+        if config.table == "inventory_delivery_challans":
+            gst = (total * Decimal("18") / Decimal("100")).quantize(
+                Decimal("0.01")
+            )
+        else:
+            gst_values = []
+            for row in rows:
+                if "tax" in child_table.c:
+                    gst_values.append(Decimal(str(row["tax"] or 0)))
+                elif "gst" in child_table.c:
+                    gst_values.append(
+                        Decimal(str(row[amount_column] or 0))
+                        * Decimal(str(row["gst"] or 0))
+                        / Decimal("100")
+                    )
+                elif "gst_rate" in child_table.c:
+                    gst_values.append(
+                        Decimal(str(row[amount_column] or 0))
+                        * Decimal(str(row["gst_rate"] or 0))
+                        / Decimal("100")
+                    )
+            gst = sum(gst_values, Decimal("0")).quantize(Decimal("0.01"))
         values["gst"] = gst
         values["grand_total"] = (total + gst).quantize(Decimal("0.01"))
     if values:
@@ -1749,8 +2167,12 @@ def create_form_record_in_session(
     config = _config(module, resource)
     table = _table(config.table, db.get_bind())
     values, _ = _db_values(payload, config, table, db)
+    if resource == "delivery-challans-outward":
+        values["delivery_challan_date"] = datetime.now().date()
+    elif resource == "delivery-challans-inward":
+        values["delivery_challan_date"] = datetime.now().date()
     _apply_inventory_workflow(resource, values, table, creating=True)
-    if config.auto_number:
+    if config.auto_number and table.c[config.auto_number[0]].computed is None:
         number_column, prefix = config.auto_number
         manual_number = values.get(number_column)
         if resource not in ("quotations", "proforma-invoices", "invoices") or manual_number in (None, ""):
@@ -1850,6 +2272,10 @@ def update_form_record(
                 raise ValueError("The selected GL account cannot be changed while editing this record")
         values, _ = _db_values(request.payload, config, table, db, clear_empty=True)
         values.pop("id", None)
+        if resource == "delivery-challans-outward":
+            values["delivery_challan_date"] = existing["delivery_challan_date"]
+        elif resource == "delivery-challans-inward":
+            values["delivery_challan_date"] = existing["delivery_challan_date"]
         _apply_inventory_workflow(resource, values, table, creating=False)
         if resource == "tax-applicability":
             _validate_tax_applicability(values, dict(existing), request.payload)

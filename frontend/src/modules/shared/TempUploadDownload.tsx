@@ -806,6 +806,43 @@ const prepareRow = async (
     }
   }
 
+  if (module === 'inventory' && form.id === 'goods-issue-for-consumption') {
+    const items = jsonObjectArray(row, 'items')
+    if (!items.length) throw new Error('items must contain at least one item.')
+    return {
+      operation: 'module-form',
+      module: 'inventory',
+      resource: 'goods-issues',
+      payload: {
+        indentId: row.indentId ?? '',
+        issueDate: row.issueDate ?? '',
+        department: row.department ?? '',
+        items,
+        totalQuantity: row.totalQuantity ?? '',
+        createdBy: row.createdBy ?? '',
+        approvedBy: row.approvedBy ?? ''
+      }
+    }
+  }
+
+  if (module === 'inventory' && form.id === 'goods-issue-for-sale') {
+    const items = jsonObjectArray(row, 'items')
+    if (!items.length) throw new Error('items must contain at least one item.')
+    return {
+      operation: 'module-form',
+      module: 'inventory',
+      resource: 'goods-issue-sales',
+      payload: {
+        saleNumber: row.saleNumber ?? '',
+        saleOrderDate: row.saleOrderDate ?? '',
+        items,
+        totalQuantity: row.totalQuantity ?? '',
+        createdBy: row.createdBy ?? '',
+        approvedBy: row.approvedBy ?? ''
+      }
+    }
+  }
+
   if (module === 'bank') {
     return prepareBankRow(form, row)
   }

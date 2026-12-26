@@ -187,6 +187,11 @@ class InventoryIndent(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
 
+    indent_time = Column(
+        Time,
+        nullable=True,
+    )
+
     department_id = Column(
         Integer,
         ForeignKey("hr_designations.id"),
@@ -256,7 +261,27 @@ class InventoryIndentItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
+    )
+
+    product = Column(
+        String(300),
+        nullable=True,
+    )
+
+    item_description = Column(
+        String(500),
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
     )
 
     quantity = Column(
@@ -414,7 +439,12 @@ class InventoryGateEntryItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
     )
 
     quantity = Column(
@@ -474,6 +504,18 @@ class InventoryMaterialReceiptNote(Base):
         Time,
         nullable=False,
         server_default=text("CURRENT_TIME"),
+    )
+
+    gst = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    grand_total = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
     )
 
     gate_entry_id = Column(
@@ -636,7 +678,12 @@ class InventoryMaterialReceiptNoteItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
     )
 
     fg_product_id = Column(
@@ -666,6 +713,18 @@ class InventoryMaterialReceiptNoteItem(Base):
     )
 
     amount = Column(
+        Numeric(15, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    gst = Column(
+        Numeric(5, 2),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    total_amount = Column(
         Numeric(15, 2),
         nullable=False,
         server_default=text("0"),
@@ -821,7 +880,12 @@ class InventoryDeliveryChallanItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
     )
 
     quantity = Column(
@@ -919,6 +983,7 @@ class InventoryDeliveryChallanInward(Base):
 
     street_no = Column(String(50), nullable=True)
     street_name = Column(String(200), nullable=True)
+    district = Column(String(100), nullable=True)
     city = Column(String(100), nullable=True)
     state = Column(String(100), nullable=True)
     zip_code = Column(String(20), nullable=True)
@@ -1041,7 +1106,12 @@ class InventoryDeliveryChallanInwardItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
     )
 
     quantity = Column(
@@ -1165,7 +1235,17 @@ class InventoryGoodsIssueItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
+    )
+
+    item_name = Column(
+        String(300),
+        nullable=True,
+    )
+
+    item_description = Column(
+        String(500),
+        nullable=True,
     )
 
     quantity = Column(
@@ -1245,17 +1325,25 @@ class InventoryGoodsIssueSaleItem(Base):
             "inventory_stock_items.id",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
     )
 
+    item_name = Column(String(300), nullable=True)
+    description = Column(String(500), nullable=True)
     quantity = Column(
         Numeric(12, 3),
         nullable=False,
     )
 
+    rate = Column(Numeric(15, 2), nullable=True)
+    amount = Column(Numeric(15, 2), nullable=True)
+    gst_rate = Column(Numeric(5, 2), nullable=True)
+    hsn = Column(String(50), nullable=True)
+    uom = Column(String(100), nullable=True)
+
     cost_element_id = Column(
         Integer,
-        nullable=False,
+        nullable=True,
     )
 
     created_at = Column(

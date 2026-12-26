@@ -104,8 +104,8 @@ export const templateForms: Record<ModuleId, TemplateForm[]> = {
     {
       id: 'gate-entry',
       title: 'Gate Entry',
-      headers: ['gateNumber', 'date', 'entryTime', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName',  'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'transporterName', 'vehicleNumber', 'items', 'total', 'creation', 'scanCopy', 'createdBy', 'approvedBy'],
-      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'Creation', 'Add Scan Copy of Papers', 'Created By', 'Approved By']
+      headers: ['gateNumber', 'date', 'entryTime', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName',  'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'transporterName', 'vehicleNumber', 'items', 'total', 'scanCopy', 'createdBy', 'approvedBy'],
+      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'Add Scan Copy of Papers', 'Created By', 'Approved By']
     },
     {
       id: 'stock-group',
@@ -122,29 +122,34 @@ export const templateForms: Record<ModuleId, TemplateForm[]> = {
     {
       id: 'indent',
       title: 'Indent',
-      headers: ['indentNumber', 'indentDate', 'indentTime', 'department', 'items', 'total', 'creation', 'approved', 'createdBy', 'approvedBy'],
-      headerLabels: ['Indent No.', 'Indent Dt.', 'Indent Time', 'Department', 'Item Details (JSON)', 'Total', 'Creation', 'Approved', 'Created By', 'Approved By']
+      headers: ['indentNumber', 'indentDate', 'indentTime', 'department', 'items', 'total', 'creation', 'approved'],
+      headerLabels: ['Indent No.', 'Indent Dt.', 'Indent Time', 'Department', 'Item Details (JSON)', 'Total Quantity', 'Creation', 'Approved']
     },
     {
       id: 'material-receipt-note',
       title: 'Material Receipt Note',
-      headers: ['gateEntryNumber', 'entryDate', 'entryTime', 'receiptNumber', 'receiptDate', 'purchaseOrderNumber', 'purchaseOrderDate', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'ewayBillNumber', 'ewayBillDate', 'transporterName', 'vehicleNumber', 'items', 'total', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
-      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Material Receipt Note No.', 'Material Receipt Note Dt.', 'Purchase Order No.', 'Purchase Order Dt.', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Eway Bill No.', 'Eway Bill Dt.', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+      headers: ['gateEntryNumber', 'entryDate', 'entryTime', 'receiptNumber', 'receiptDate', 'receiptTime', 'purchaseOrderNumber', 'purchaseOrderDate', 'vendorInvoiceNumber', 'vendorInvoiceDate', 'vendorName', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'ewayBillNumber', 'ewayBillDate', 'transporterName', 'vehicleNumber', 'items', 'total', 'gst', 'grandTotal', 'createdBy'],
+      headerLabels: ['Gate Entry No.', 'Date', 'Time', 'Material Receipt Note No.', 'Material Receipt Note Dt.', 'Material Receipt Note Time', 'Purchase Order No.', 'Purchase Order Dt.', 'Vendor Invoice No.', 'Vendor Invoice Dt.', 'Vendor Name', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Eway Bill No.', 'Eway Bill Dt.', 'Transporter Name', 'Vehicle No.', 'Item Details (JSON)', 'Total', 'GST', 'Grand Total', 'Created By']
     },
     {
       id: 'delivery-challan-inward',
       title: 'Delivery Challan (Inward)',
-      headers: ['challanNumber', 'challanDate', 'purpose', 'jobWorker', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipCode', 'workOrder', 'workOrderDate', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
-      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Job Worker', 'Street Number', 'Street Name', 'City', 'State', 'Country', 'Zip Code', 'Work Order / Agreement / Contract No.', 'Date', 'Item Details (JSON)', 'Total', 'GST', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+      headers: ['challanNumber', 'challanDate', 'purpose', 'deliveryType', 'jobWorker', 'streetNumber', 'streetName', 'district', 'city', 'state', 'country', 'zipCode', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'createdBy', 'approvedBy'],
+      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Delivery Type: Work Order, Agreement, or Contract', 'Job Worker', 'Street Name / Area', 'Village / Town', 'District', 'City', 'State', 'Country', 'PIN Code', 'Item Details JSON: item, quantity, rate, gst, vendorInvoiceNumber, vendorInvoiceDate', 'Total', 'GST', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Created By', 'Approved By']
     },
     {
       id: 'delivery-challan-outward',
       title: 'Delivery Challan (Outward)',
-      headers: ['challanNumber', 'challanDate', 'purpose', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'creation', 'checked', 'approved', 'createdBy', 'checkedBy', 'approvedBy'],
-      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Item Details (JSON)', 'Total', 'GST', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Creation', 'Checked', 'Approved', 'Created By', 'Checked By', 'Approved By']
+      headers: ['challanNumber', 'challanDate', 'purpose', 'items', 'total', 'gst', 'grandTotal', 'transporterName', 'vehicleNumber', 'ewayBill', 'ewayBillNumber', 'ewayBillDate', 'createdBy', 'approvedBy'],
+      headerLabels: ['Delivery Challan No.', 'Delivery Challan Dt.', 'Purpose', 'Item Details JSON: item, quantity, rate, gst, vendorInvoiceNumber, vendorInvoiceDate', 'Total', 'GST (18%)', 'Grand Total', 'Transporter Name', 'Vehicle No.', 'Eway Bill', 'Eway Bill No.', 'Eway Bill Dt.', 'Created By', 'Approved By']
     },
-    { id: 'goods-issue-for-consumption', title: 'Goods Issue (For Consumption)', headers: ['issueNumber', 'indentId', 'department', 'issueDate', 'itemCount', 'item', 'quantity', 'rate', 'amount', 'gst', 'totalAmount'] },
-    { id: 'goods-issue-for-sale', title: 'Goods Issue (For Sale)', headers: ['saleNumber', 'saleOrderDate', 'department', 'itemCount', 'item', 'quantity', 'costElementId', 'totalAmount', 'createdBy', 'checkedBy', 'approvedBy'] }
+    { id: 'goods-issue-for-consumption', title: 'Goods Issue (For Consumption)', headers: ['indentId', 'issueDate', 'department', 'items', 'totalQuantity', 'createdBy', 'approvedBy'] },
+    {
+      id: 'goods-issue-for-sale',
+      title: 'Goods Issue (For Sale)',
+      headers: ['saleNumber', 'saleOrderDate', 'items', 'totalQuantity', 'createdBy', 'approvedBy'],
+      headerLabels: ['Proforma Invoice Number', 'Proforma Invoice Date', 'Item Details JSON', 'Total', 'Created By', 'Approved By']
+    }
   ],
   purchase: [
     { id: 'vendor', title: 'Vendor', headers: ['vendorName', 'email', 'phone', 'contactPersonName', 'streetNumber', 'streetName', 'city', 'state', 'country', 'zipcode', 'pan', 'gstin', 'bankDetails', 'bankName', 'accountNumber', 'ifscCode', 'msmeDetails', 'msmeStatus', 'msmeNumber', 'activity', 'addresses', 'bankAccounts'] },

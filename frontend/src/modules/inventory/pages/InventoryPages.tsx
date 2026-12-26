@@ -6,21 +6,53 @@ const localDateValue = (date: Date) =>
 const localTimeValue = (date: Date) =>
   `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
 
-const itemFields = [
-  { name: 'item', label: 'Product / Item Description', type: 'select' as const, lookup: 'stock-items', required: true },
+const indentItemFields = [
+  { name: 'product', label: 'Product', required: true },
+  { name: 'itemDescription', label: 'Item Description', required: true },
   { name: 'quantity', label: 'Qty', type: 'number' as const, required: true },
+  { name: 'totalQuantity', label: 'Total Quantity', type: 'number' as const, readOnly: true },
 ]
 
-const valuedItemFields = [
-  ...itemFields,
+const goodsIssueItemFields = [
+  { name: 'item', label: 'Item', type: 'select' as const, required: true, columnClass: 'col-md-3' },
+  { name: 'itemDescription', label: 'Item Description', required: false, columnClass: 'col-md-4' },
+  { name: 'quantity', label: 'Quantity', type: 'number' as const, required: true, columnClass: 'col-md-2' },
+]
+
+const gateEntryItemFields = [
+  { name: 'item', label: 'Item', required: true },
+  { name: 'quantity', label: 'Qty', type: 'number' as const, required: true },
   { name: 'rate', label: 'Rate', type: 'number' as const, required: true },
   { name: 'amount', label: 'Amount', type: 'number' as const, readOnly: true },
 ]
 
-const deliveryItemFields = [
-  ...valuedItemFields,
+const mrnItemFields = [
+  { name: 'item', label: 'Item', required: true },
+  { name: 'quantity', label: 'Qty', type: 'number' as const, required: true },
+  { name: 'rate', label: 'Rate', type: 'number' as const, required: true },
+  { name: 'amount', label: 'Amount', type: 'number' as const, readOnly: true },
   { name: 'gst', label: 'GST (%)', type: 'number' as const, required: true },
-  { name: 'vendorInvoiceNumber', label: 'Vendor Invoice No.' },
+  { name: 'totalAmount', label: 'Total Amount', type: 'number' as const, readOnly: true },
+  { name: 'fgProduct', label: 'Selection for Costing Purpose', type: 'select' as const, lookup: 'stock-items', required: true },
+]
+
+const deliveryInwardItemFields = [
+  { name: 'item', label: 'Item', required: true },
+  { name: 'quantity', label: 'Qty', type: 'number' as const, required: true },
+  { name: 'rate', label: 'Rate', type: 'number' as const, required: true },
+  { name: 'amount', label: 'Amount', type: 'number' as const, readOnly: true },
+  { name: 'gst', label: 'GST (%)', type: 'number' as const, required: true },
+  { name: 'vendorInvoiceNumber', label: 'Vendor Invoice No.', type: 'select' as const, lookup: 'gate-entries', required: true },
+  { name: 'vendorInvoiceDate', label: 'Vendor Invoice Dt.', type: 'date' as const },
+]
+
+const deliveryOutwardItemFields = [
+  { name: 'item', label: 'Item', required: true },
+  { name: 'quantity', label: 'Qty', type: 'number' as const, required: true },
+  { name: 'rate', label: 'Rate', type: 'number' as const, required: true },
+  { name: 'amount', label: 'Amount', type: 'number' as const, readOnly: true },
+  { name: 'gst', label: 'GST (%)', type: 'number' as const, required: true, readOnly: true, defaultValue: '18' },
+  { name: 'vendorInvoiceNumber', label: 'Vendor Invoice No.', type: 'select' as const, lookup: 'gate-entries', required: true },
   { name: 'vendorInvoiceDate', label: 'Vendor Invoice Dt.', type: 'date' as const },
 ]
 
@@ -49,15 +81,14 @@ export const GateEntryPage = () => (
       { name: 'state', label: 'State', type: 'select', lookup: 'states' },
       { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
       { name: 'zipCode', label: 'Zip Code', type: 'select', lookup: 'pincodes' },
-      { name: 'transporterName', label: 'Transporter Name' },
-      { name: 'vehicleNumber', label: 'Vehicle No.' },
+      { name: 'transporterName', label: 'Transporter Name', type: 'select', lookup: 'gate-entries' },
+      { name: 'vehicleNumber', label: 'Vehicle No.', type: 'select', lookup: 'gate-entries' },
       { name: 'total', label: 'Total', type: 'number', readOnly: true },
-      { name: 'creation', label: 'Creation', type: 'select', options: ['Yes', 'No'], required: true },
       { name: 'scanCopy', label: 'Add Scan Copy of Papers', type: 'file' },
-      { name: 'createdBy', label: 'Created By' },
+      { name: 'createdBy', label: 'Created By', afterItems: true },
       { name: 'approvedBy', label: 'Approved By' }
     ]}
-    itemFields={valuedItemFields}
+    itemFields={gateEntryItemFields}
   />
 )
 
@@ -125,12 +156,27 @@ export const IndentPage = () => (
         columnClass: 'col-md-4'
       },
       { name: 'department', label: 'Department', type: 'select', lookup: 'departments', required: true },
-      { name: 'total', label: 'Total', type: 'number', required: true },
-      { name: 'creation', label: 'Creation', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'approved', label: 'Approved', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'createdBy', label: 'Created By' },
+      {
+        name: 'total',
+        label: 'Total Quantity',
+        type: 'number',
+        readOnly: true,
+        hidden: true
+      },
+      {
+        name: 'creation',
+        label: 'Creation',
+        afterItems: true,
+        columnClass: 'col-md-3'
+      },
+      {
+        name: 'approved',
+        label: 'Approved',
+        afterItems: true,
+        columnClass: 'col-md-3'
+      },
     ]}
-    itemFields={itemFields}
+    itemFields={indentItemFields}
   />
 )
 
@@ -140,37 +186,32 @@ export const MaterialReceiptNotePage = () => (
     title="Material Receipt Note"
     fields={[
       { name: 'gateEntryNumber', label: 'Gate Entry No.', type: 'select', lookup: 'gate-entries', required: true },
-      { name: 'entryDate', label: 'Date', type: 'date', readOnly: true },
-      { name: 'entryTime', label: 'Time', type: 'time', readOnly: true },
+      { name: 'entryDate', label: 'Date', type: 'date' },
+      { name: 'entryTime', label: 'Time', type: 'time' },
       { name: 'receiptNumber', label: 'Material Receipt Note No.', readOnly: true },
       { name: 'receiptDate', label: 'Material Receipt Note Dt.', type: 'date', readOnly: true },
+      { name: 'receiptTime', label: 'Material Receipt Note Time', type: 'time', readOnly: true },
       { name: 'purchaseOrderNumber', label: 'Purchase Order No.', type: 'select', lookup: 'purchase-orders', required: true },
-      { name: 'purchaseOrderDate', label: 'Purchase Order Dt.', type: 'date', readOnly: true },
-      { name: 'vendorInvoiceNumber', label: 'Vendor Invoice No.', readOnly: true },
-      { name: 'vendorInvoiceDate', label: 'Vendor Invoice Dt.', type: 'date', readOnly: true },
-      { name: 'vendorName', label: 'Vendor Name', readOnly: true },
+      { name: 'purchaseOrderDate', label: 'Purchase Order Dt.', type: 'date' },
+      { name: 'vendorInvoiceNumber', label: 'Vendor Invoice No.' },
+      { name: 'vendorInvoiceDate', label: 'Vendor Invoice Dt.', type: 'date' },
+      { name: 'vendorName', label: 'Vendor Name' },
       { name: 'streetNumber', label: 'Street Number', section: 'Address' },
       { name: 'streetName', label: 'Street Name'},
       { name: 'city', label: 'City'},
       { name: 'state', label: 'State', type: 'select', lookup: 'states' },
       { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
       { name: 'zipCode', label: 'Zip Code', type: 'select', lookup: 'pincodes' },
-      { name: 'ewayBillNumber', label: 'Eway Bill No.' },
-      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date' },
-      { name: 'transporterName', label: 'Transporter Name', readOnly: true },
-      { name: 'vehicleNumber', label: 'Vehicle No.', readOnly: true },
+      { name: 'ewayBillNumber', label: 'Eway Bill No.', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'transporterName', label: 'Transporter Name', type: 'select', lookup: 'gate-entries' },
+      { name: 'vehicleNumber', label: 'Vehicle No.', type: 'select', lookup: 'gate-entries' },
       { name: 'total', label: 'Total', type: 'number', readOnly: true },
-      { name: 'creation', label: 'Creation', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'checked', label: 'Checked', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'approved', label: 'Approved', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'createdBy', label: 'Created By' },
-      { name: 'checkedBy', label: 'Checked By' },
-      { name: 'approvedBy', label: 'Approved By' }
+      { name: 'gst', label: 'GST', type: 'number', readOnly: true },
+      { name: 'grandTotal', label: 'Grand Total', type: 'number', readOnly: true },
+      { name: 'createdBy', label: 'Created By', afterItems: true }
     ]}
-    itemFields={[
-      ...valuedItemFields,
-      { name: 'fgProduct', label: 'Selection for Costing Purpose', type: 'select', lookup: 'stock-items', required: true }
-    ]}
+    itemFields={mrnItemFields}
   />
 )
 
@@ -185,19 +226,15 @@ export const DeliveryChallanOutwardPage = () => (
       { name: 'total', label: 'Total', type: 'number', readOnly: true },
       { name: 'gst', label: 'GST', type: 'number', readOnly: true },
       { name: 'grandTotal', label: 'Grand Total', type: 'number', readOnly: true },
-      { name: 'transporterName', label: 'Transporter Name' },
-      { name: 'vehicleNumber', label: 'Vehicle No.' },
+      { name: 'transporterName', label: 'Transporter Name', type: 'select', lookup: 'gate-entries' },
+      { name: 'vehicleNumber', label: 'Vehicle No.', type: 'select', lookup: 'gate-entries' },
       { name: 'ewayBill', label: 'Eway Bill', type: 'select', options: ['Required', 'Not Required'], required: true },
-      { name: 'ewayBillNumber', label: 'Eway Bill No.' },
-      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date' },
-      { name: 'creation', label: 'Creation', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'checked', label: 'Checked', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'approved', label: 'Approved', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'createdBy', label: 'Created By' },
-      { name: 'checkedBy', label: 'Checked By' },
-      { name: 'approvedBy', label: 'Approved By' }
+      { name: 'ewayBillNumber', label: 'Eway Bill No.', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'createdBy', label: 'Created By', required: false, afterItems: true },
+      { name: 'approvedBy', label: 'Approved By', required: false, afterItems: true }
     ]}
-    itemFields={deliveryItemFields}
+    itemFields={deliveryOutwardItemFields}
   />
 )
 
@@ -209,57 +246,50 @@ export const DeliveryChallanInwardPage = () => (
       { name: 'challanNumber', label: 'Delivery Challan No.', readOnly: true },
       { name: 'challanDate', label: 'Delivery Challan Dt.', type: 'date', readOnly: true },
       { name: 'purpose', label: 'Purpose', type: 'select', options: ['Delivery', 'Jobwork'], required: true },
-      { name: 'jobWorker', label: 'Job Worker', type: 'select', lookup: 'vendors', required: true },
-      { name: 'address', label: 'Address', type: 'textarea' },
-      { name: 'workOrder', label: 'Work Order / Agreement / Contract No.' },
-      { name: 'workOrderDate', label: 'Date', type: 'date' },
+      { name: 'deliveryType', label: 'Delivery Type', type: 'select', options: ['Work Order', 'Agreement', 'Contract'], required: true, visibleWhen: [{ field: 'purpose', values: ['Delivery'] }] },
+      { name: 'jobWorker', label: 'Job Worker', type: 'select', lookup: 'vendors', required: true, visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'streetNumber', label: 'Street Name / Area', section: 'Jobworker Address', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'streetName', label: 'Village / Town', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'district', label: 'District', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'city', label: 'City', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'country', label: 'Country', type: 'select', lookup: 'countries', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'state', label: 'State', type: 'select', lookup: 'states', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
+      { name: 'zipCode', label: 'PIN Code', type: 'select', lookup: 'pincodes', visibleWhen: [{ field: 'purpose', values: ['Jobwork'] }] },
       { name: 'total', label: 'Total', type: 'number', readOnly: true },
       { name: 'gst', label: 'GST', type: 'number', readOnly: true },
       { name: 'grandTotal', label: 'Grand Total', type: 'number', readOnly: true },
       { name: 'transporterName', label: 'Transporter Name' },
       { name: 'vehicleNumber', label: 'Vehicle No.' },
       { name: 'ewayBill', label: 'Eway Bill', type: 'select', options: ['Required', 'Not Required'], required: true },
-      { name: 'ewayBillNumber', label: 'Eway Bill No.' },
-      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date' },
-      { name: 'creation', label: 'Creation', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'checked', label: 'Checked', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'approved', label: 'Approved', type: 'select', options: ['Yes', 'No'], required: true },
-      { name: 'createdBy', label: 'Created By' },
-      { name: 'checkedBy', label: 'Checked By' },
-      { name: 'approvedBy', label: 'Approved By' }
+      { name: 'ewayBillNumber', label: 'Eway Bill No.', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'ewayBillDate', label: 'Eway Bill Dt.', type: 'date', required: false, visibleWhen: [{ field: 'ewayBill', values: ['Required'] }] },
+      { name: 'createdBy', label: 'Created By', required: false, afterItems: true },
+      { name: 'approvedBy', label: 'Approved By', required: false, afterItems: true }
     ]}
-    itemFields={deliveryItemFields}
+    itemFields={deliveryInwardItemFields}
   />
 )
 
 export const GoodsIssueForConsumptionPage = () => (
   <ModuleDataPage module="inventory" title="Goods Issue (For Consumption)" fields={[
-    { name: 'issueNumber', label: 'Issue number' },
-    { name: 'indentId', label: 'Indent', type: 'select', lookup: 'indents', required: true },
-    { name: 'department', label: 'Department' },
-    { name: 'issueDate', label: 'Issue date', type: 'date' },
-    { name: 'itemCount', label: 'Item count', type: 'number' },
-    { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
-    { name: 'quantity', label: 'Quantity', type: 'number' },
-    { name: 'rate', label: 'Rate', type: 'number' },
-    { name: 'amount', label: 'Amount', type: 'number' },
-    { name: 'gst', label: 'GST', type: 'number' },
-    { name: 'totalAmount', label: 'Grand Total', type: 'number' }
-  ]} />
+    { name: 'indentId', label: 'Indent Number', type: 'select', lookup: 'indents', required: true, columnClass: 'col-md-6' },
+    { name: 'issueDate', label: 'Indent Date', type: 'date', columnClass: 'col-md-6' },
+    { name: 'department', label: 'Department', type: 'select', lookup: 'departments' },
+    { name: 'createdBy', label: 'Created By', required: false, afterItems: true },
+    { name: 'approvedBy', label: 'Approved By', required: false, afterItems: true }
+  ]} itemFields={goodsIssueItemFields} />
 )
 
 export const GoodsIssueForSalePage = () => (
   <ModuleDataPage module="inventory" title="Goods Issue (For Sale)" fields={[
-    { name: 'saleNumber', label: 'Sale number' },
-    { name: 'saleOrderDate', label: 'Sale Order Date', type: 'date' },
-    { name: 'department', label: 'Department' },
-    { name: 'itemCount', label: 'Item count', type: 'number' },
-    { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
-    { name: 'quantity', label: 'Quantity', type: 'number' },
-    { name: 'costElementId', label: 'Cost Element', type: 'select', lookup: 'accounts' },
-    { name: 'totalAmount', label: 'Grand Total', type: 'number' },
-    { name: 'createdBy', label: 'Created by' },
-    { name: 'checkedBy', label: 'Checked by' },
-    { name: 'approvedBy', label: 'Approved by' }
+    { name: 'saleNumber', label: 'Proforma Invoice Number', type: 'select', lookup: 'proforma-invoices' },
+    { name: 'saleOrderDate', label: 'Proforma Invoice Date', type: 'date', readOnly: true, required: false },
+    { name: 'createdBy', label: 'Created by', required: false, afterItems: true },
+    { name: 'approvedBy', label: 'Approved by', required: false, afterItems: true }
+  ]} itemFields={[
+    { name: 'item', label: 'Item', type: 'select' },
+    { name: 'description', label: 'Description' },
+    { name: 'quantity', label: 'Quantity', type: 'number', columnClass: 'col-md-4' },
+    { name: 'rate', label: 'Rate', type: 'number', columnClass: 'col-md-4' }
   ]} />
 )
