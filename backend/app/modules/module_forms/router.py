@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
@@ -228,10 +228,13 @@ FORMS: dict[str, dict[str, FormConfig]] = {
             table="inventory_goods_issue_sales",
             aliases={
                 "saleNumber": "sale_order_id",
+                "goodsIssueNumber": "goods_issue_no",
+                "goodsIssueDateTime": "goods_issue_datetime",
             },
             lookups={
                 "saleNumber": ("ar_proforma_invoices", "proforma_invoice_no"),
             },
+            preserve_empty_fields={"goodsIssueDateTime"},
             children=("inventory_goods_issue_sale_items", "goods_issue_sale_id", {
                 "item": "item_name",
                 "description": "description",
@@ -243,6 +246,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "uom": "uom",
                 "costElementId": "cost_element_id",
             }),
+            auto_number=("goods_issue_no", "GIS-"),
         ),
     },
     "ar": {
@@ -291,16 +295,27 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "streetNumber": "street_number",
                 "streetName": "street_name",
                 "pin": "pin",
+                "deliveryStreetNumber": "delivery_to_street_number",
+                "deliveryStreetName": "delivery_to_street_name",
+                "deliveryCity": "delivery_to_city",
+                "deliveryState": "delivery_to_state",
+                "deliveryCountry": "delivery_to_country",
+                "deliveryPin": "delivery_to_pin",
                 "itemcount": "item_count",
                 "termsofdelivery": "terms_of_delivery",
                 "paymentterms": "terms_of_payment",
+                "otherTermsAndConditions": "other_terms_conditions",
             },
             lookups={"customer": ("ar_customers", "customer_name")},
             children=("ar_quotation_items", "quotation_id", {
                 "item": "product_item_description",
+                "specification": "item_specification",
                 "quantity": "quantity",
                 "rate": "rate",
                 "amount": "amount",
+                "gstRate": "gst_rate",
+                "gst": "gst",
+                "totalAmount": "total_amount",
             }),
             auto_number=("quotation_no", "QUO-"),
         ),
@@ -333,6 +348,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "buyerGstin": "buyer_gstn",
                 "termsOfDelivery": "terms_of_delivery",
                 "paymentTerms": "terms_of_payment",
+                "otherTermsAndConditions": "other_terms_conditions",
             },
             lookups={
                 "buyer": ("ar_customers", "customer_name"),
@@ -349,6 +365,8 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "uom": "uom",
                 "amount": "value",
                 "gstrate": "gst_rate",
+                "tax": "tax",
+                "totalAmount": "total_amount",
             }),
             auto_number=("proforma_invoice_no", "PRO-"),
         ),
@@ -360,6 +378,7 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "invoiceType": "invoice_type",
                 "proformaInvoiceNumber": "proforma_invoice_id",
                 "quotationNumber": "quotation_id",
+                "goodsIssueSaleNumber": "goods_issue_sale_id",
                 "orderby": "order_by",
                 "ASM": "asm",
                 "dueDate": "due_date",
@@ -387,12 +406,17 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "uom": "uom",
                 "amount": "value",
                 "generateEwayBill": "generate_ewaybill",
+                "otherTermsAndConditions": "other_terms_conditions",
             },
             lookups={
                 "buyer": ("ar_customers", "customer_name"),
                 "consignee": ("ar_customers", "customer_name"),
                 "quotationNumber": ("ar_quotations", "quotation_no"),
                 "proformaInvoiceNumber": ("ar_proforma_invoices", "proforma_invoice_no"),
+                "goodsIssueSaleNumber": (
+                    "inventory_goods_issue_sales",
+                    "goods_issue_no",
+                ),
             },
             children=("ar_invoice_items", "invoice_id", {
                 "serialNumber": "sl_no",
@@ -606,6 +630,11 @@ LOOKUP_TABLES = {
         "comparison_no",
     ),
     "proforma-invoices": ("ar_proforma_invoices", "id", "proforma_invoice_no"),
+    "goods-issue-sales": (
+        "inventory_goods_issue_sales",
+        "id",
+        "goods_issue_no",
+    ),
     "indents": ("inventory_indents", "id", "indent_no"),
     "vendors": ("purchase_vendor_creation", "id", "vendor_name"),
     "purchase-orders": ("purchase_order", "id", "purchase_order_no"),
@@ -623,6 +652,7 @@ LOOKUP_MODULES = {
         "gate-entries",
         "indents",
         "proforma-invoices",
+        "goods-issue-sales",
         "accounts",
         "vendors",
         "purchase-orders",
@@ -646,6 +676,7 @@ LOOKUP_MODULES = {
         "customers",
         "quotations",
         "proforma-invoices",
+        "goods-issue-sales",
         "stock-items",
         "countries",
         "states",
@@ -1567,27 +1598,40 @@ def _insert_children(payload: dict[str, Any], config: FormConfig, record_id: Any
             values["amount"] = (
                 Decimal(str(values["quantity"])) * Decimal(str(values["rate"]))
             ).quantize(Decimal("0.01"))
-            if "gst" in child_table.c:
-                if config.table == "inventory_delivery_challans":
-                    values["gst"] = Decimal("18")
-                elif config.table == "inventory_delivery_challan_inwards":
-                    gst_rate = item_payload.get("gst")
-                    if gst_rate in (None, ""):
-                        gst_rate = master_gst_rate
-                    if gst_rate is None:
-                        raise ValueError(
-                            f"Item row {item_index} needs a GST rate or a unique matching stock item with a GST rate"
-                        )
-                    values["gst"] = _parse_value(gst_rate, child_table.c.gst)
-                else:
-                    values["gst"] = _parse_value(
-                        item_payload.get("gst"), child_table.c.gst
+        if child_name == "ar_quotation_items" and "amount" in values:
+            gst_rate = Decimal(str(item_payload.get("gstRate") or 0))
+            values["gst_rate"] = _parse_value(gst_rate, child_table.c.gst_rate)
+            values["gst"] = (
+                values["amount"] * gst_rate / Decimal("100")
+            ).quantize(Decimal("0.01"))
+            values["total_amount"] = (
+                values["amount"] + values["gst"]
+            ).quantize(Decimal("0.01"))
+        elif "gst" in child_table.c and "amount" in values:
+            if config.table == "inventory_delivery_challans":
+                values["gst"] = Decimal("18")
+            elif config.table == "inventory_delivery_challan_inwards":
+                gst_rate = item_payload.get("gst")
+                if gst_rate in (None, ""):
+                    gst_rate = master_gst_rate
+                if gst_rate is None:
+                    raise ValueError(
+                        f"Item row {item_index} needs a GST rate or a unique matching stock item with a GST rate"
                     )
-            if "total_amount" in child_table.c:
-                values["total_amount"] = (
-                    values["amount"]
-                    + values["amount"] * Decimal(str(values.get("gst") or 0)) / Decimal("100")
-                ).quantize(Decimal("0.01"))
+                values["gst"] = _parse_value(gst_rate, child_table.c.gst)
+            else:
+                values["gst"] = _parse_value(
+                    item_payload.get("gst"), child_table.c.gst
+                )
+        if (
+            child_name != "ar_quotation_items"
+            and "total_amount" in child_table.c
+            and "amount" in values
+        ):
+            values["total_amount"] = (
+                values["amount"]
+                + values["amount"] * Decimal(str(values.get("gst") or 0)) / Decimal("100")
+            ).quantize(Decimal("0.01"))
 
         for column in child_table.c:
             if (
@@ -1944,6 +1988,8 @@ def list_form_lookups(
         table.c[id_column],
         table.c[label_column],
     )
+    if resource == "goods-issue-sales":
+        query = query.where(table.c[label_column].is_not(None))
 
     return _run_db(lambda: [
         {
@@ -2138,12 +2184,87 @@ def get_hr_signature(file_name: str) -> FileResponse:
     return FileResponse(path)
 
 
+@router.get("/production/pending-orders")
+def list_production_pending_orders(db: Session = Depends(get_db)):
+    config = _config("ar", "proforma-invoices")
+    table = _table(config.table, db.get_bind())
+    records = _run_db(
+        lambda: db.execute(
+            select(table).order_by(table.c.id.desc())
+        ).mappings().all()
+    )
+    return [
+        _read_record(dict(record), config, db)
+        for record in records
+        if (record.get("form_payload") or {}).get("sentToProductionAt")
+    ]
+
+
 @router.get("/{module}/{resource}")
 def list_form_records(module: str, resource: str, db: Session = Depends(get_db)):
     config = _config(module, resource)
     table = _table(config.table, db.get_bind())
     records = _run_db(lambda: db.execute(select(table).order_by(table.c.id.desc()).limit(500)).mappings().all())
     return [_read_record(dict(record), config, db) for record in records]
+
+
+@router.post("/ar/proforma-invoices/{record_id}/send-to-production")
+def send_proforma_to_production(
+    record_id: int,
+    db: Session = Depends(get_db),
+):
+    config = _config("ar", "proforma-invoices")
+    table = _table(config.table, db.get_bind())
+    try:
+        record = db.execute(
+            select(table).where(table.c.id == record_id)
+        ).mappings().one_or_none()
+        if record is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Proforma Invoice not found",
+            )
+        payload = dict(record.get("form_payload") or {})
+        if not payload.get("sentToProductionAt"):
+            child_table = _table(
+                "ar_proforma_invoice_items",
+                db.get_bind(),
+            )
+            item_count = db.execute(
+                select(func.count())
+                .select_from(child_table)
+                .where(child_table.c.proforma_invoice_id == record_id)
+            ).scalar_one()
+            if item_count == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="A Proforma Invoice must contain at least one item before submission",
+                )
+            payload["sentToProductionAt"] = datetime.now(timezone.utc).isoformat()
+            db.execute(
+                update(table)
+                .where(table.c.id == record_id)
+                .values(form_payload=payload)
+            )
+            db.commit()
+        return _read_record(
+            dict(
+                db.execute(
+                    select(table).where(table.c.id == record_id)
+                ).mappings().one()
+            ),
+            config,
+            db,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except (IntegrityError, SQLAlchemyError) as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to submit the Proforma Invoice to Production",
+        ) from error
 
 
 @router.get("/{module}/{resource}/{record_id}")
@@ -2167,6 +2288,8 @@ def create_form_record_in_session(
     config = _config(module, resource)
     table = _table(config.table, db.get_bind())
     values, _ = _db_values(payload, config, table, db)
+    if resource == "goods-issue-sales":
+        values.setdefault("goods_issue_datetime", datetime.now())
     if resource == "delivery-challans-outward":
         values["delivery_challan_date"] = datetime.now().date()
     elif resource == "delivery-challans-inward":
@@ -2279,11 +2402,16 @@ def update_form_record(
         _apply_inventory_workflow(resource, values, table, creating=False)
         if resource == "tax-applicability":
             _validate_tax_applicability(values, dict(existing), request.payload)
-            if values.get("form_payload"):
-                values["form_payload"] = {
-                    **(existing.get("form_payload") or {}),
-                    **values["form_payload"],
-                }
+        if (
+            module == "ar"
+            and resource == "proforma-invoices"
+            and "form_payload" in table.c
+            and values.get("form_payload") is not None
+        ):
+            values["form_payload"] = {
+                **(existing.get("form_payload") or {}),
+                **values["form_payload"],
+            }
         if resource in ("fixed-assets", "tax-applicability") and values.get("form_payload") == {}:
             values.pop("form_payload")
         if values:

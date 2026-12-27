@@ -12,17 +12,17 @@ const purchaseDateDefault = (() => {
 })()
 
 export const VendorPage = () => (
-  <ModuleDataPage module="purchase" title="Vendor" fields={[
+  <ModuleDataPage module="purchase" title="Vendor Registration" fields={[
     { name: 'vendorName', label: 'Vendor name' },
     { name: 'email', label: 'Email ID', type: 'email' },
     { name: 'phone', label: 'Contact Number' },
     { name: 'contactPersonName', label: 'Contact Person Name' },
-    { name: 'streetNumber', label: 'Street/Area' },
-    { name: 'streetName', label: 'Village / Town / District' },
-    { name: 'city', label: 'City' },
-    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
-    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
-    { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes' },
+    { name: 'streetNumber', label: 'Street/Area', hidden: true },
+    { name: 'streetName', label: 'Village / Town / District', hidden: true },
+    { name: 'city', label: 'City', hidden: true },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states', hidden: true },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries', hidden: true },
+    { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes', hidden: true },
     { name: 'pan', label: 'PAN', copyOnHover: true },
     { name: 'gstin', label: 'GSTIN' },
     { name: 'bankName', label: 'Bank Name' , section: 'Bank Details'},
@@ -36,6 +36,13 @@ export const VendorPage = () => (
     { name: 'activity', label: 'Activity', type: 'select', required: false, options: ['Manufacturer', 'Service Provider', 'Trader'], visibleWhen: [
         { field: 'msmeStatus', values: ['Registered'], }, 
       ]},
+  ]} itemSectionTitle="Address" itemAddLabel="+ Add Address" itemFields={[
+    { name: 'streetNumber', label: 'Street/Area' },
+    { name: 'streetName', label: 'Village / Town / District' },
+    { name: 'city', label: 'City' },
+    { name: 'state', label: 'State', type: 'select', lookup: 'states' },
+    { name: 'country', label: 'Country', type: 'select', lookup: 'countries' },
+    { name: 'zipcode', label: 'Pincode', type: 'select', lookup: 'pincodes' }
   ]} />
 )
 

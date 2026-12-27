@@ -192,11 +192,11 @@ const resourceByTitle: Partial<Record<ModuleId, Record<string, string>>> = {
     'Delivery Challan (Inward)': 'delivery-challans-inward',
     'Delivery Challan (Outward)': 'delivery-challans-outward',
     'Goods Issue (For Consumption)': 'goods-issues',
-    'Goods Issue (For Sale)': 'goods-issue-sales'
+      'Goods Issue (For Sale)': 'goods-issue-sales'
   },
   ar: {
-    Customer: 'customers',
-    Invoice: 'invoices',
+    'Customer Registration': 'customers',
+    'Invoice for Goods': 'invoices',
     'Proforma Invoice': 'proforma-invoices',
     Quotation: 'quotations',
     'Tax Invoice': 'tax-invoices'
@@ -423,6 +423,13 @@ export const getModuleFormRecords = (module: ModuleId, resource: string) =>
       .then((response) => response.data)
   )
 
+export const getProductionPendingOrders = () =>
+  request(() =>
+    moduleFormsApi.get<ModuleFormRecord[]>(
+      '/api/v1/module-forms/production/pending-orders'
+    ).then((response) => response.data)
+  )
+
 export const getModuleFormRecord = (
   module: ModuleId,
   resource: string,
@@ -456,6 +463,13 @@ export const updateModuleFormRecord = (
     moduleFormsApi.put<ModuleFormRecord>(
       `${resourcePath(module, resource)}/${encodeURIComponent(id)}`,
       { payload }
+    ).then((response) => response.data)
+  )
+
+export const sendProformaToProduction = (id: string) =>
+  request(() =>
+    moduleFormsApi.post<ModuleFormRecord>(
+      `${resourcePath('ar', 'proforma-invoices')}/${encodeURIComponent(id)}/send-to-production`
     ).then((response) => response.data)
   )
 

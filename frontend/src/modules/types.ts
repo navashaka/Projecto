@@ -15,7 +15,7 @@ export type ModulePageField = {
   name: string
   label: string
   section?: string
-  type?: 'text' | 'date' | 'email' | 'number' | 'month' | 'time' | 'tel' | 'select' | 'textarea' | 'file' 
+  type?: 'text' | 'date' | 'datetime-local' | 'email' | 'number' | 'month' | 'time' | 'tel' | 'select' | 'textarea' | 'file'
   options?: string[]
   lookup?: string
   actionOption?: {

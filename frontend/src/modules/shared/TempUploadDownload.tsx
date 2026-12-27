@@ -12,13 +12,13 @@ import {
 import {
   getGLTransactions,
   getGLCostElements,
-  createGLCostElement,
   type GLTransactionResource
 } from '../gl/glTransactionsApi'
 import {
   getModuleFormRecords,
   getModuleFormResource,
   getAttendanceRecords,
+  getCompanyHolidays,
   getDesignations,
   getSalaryDetails
 } from '../moduleFormsApi'
@@ -49,8 +49,8 @@ type ViewRecord = Record<string, unknown>
 
 const hrFormTypes: Record<string, string> = {
   'company-holidays': 'company-holidays',
-  salary: 'salary structure',
-  designations: 'Employee Hierarchy',
+  salary: 'salary',
+  designations: 'designations',
   payroll: 'payroll',
   leave: 'leave',
   'on-employment': 'on-employment',
@@ -86,6 +86,13 @@ const viewRecords = async (
   if (module === 'hr') {
     if (form.id === 'candidate-enquiry') return getUserEnquiries()
     if (form.id === 'attendance') return getAttendanceRecords()
+    if (form.id === 'company-holidays') {
+      const records = await getCompanyHolidays()
+      return records.map((record) => ({
+        ...record,
+        location: record.location_office ?? ''
+      }))
+    }
     if (form.id === 'salary') {
       const records = await getSalaryDetails()
       return records.map((record) => ({
@@ -190,7 +197,8 @@ const fieldValue = (record: ViewRecord, field: string) => {
   }
   const fieldAliases: Record<string, string> = {
     otherPaidHolidays: 'other_paid_days',
-    costItem1: 'cost_item_1'
+    costItem1: 'cost_item_1',
+    location: 'location_office'
   }
   const snakeCase = fieldAliases[field] ?? toSnakeCase(field)
   return record[field] ?? record[snakeCase]
@@ -424,6 +432,36 @@ const validateImportRow = async (
       return
     }
 
+    if (form.id === 'salary') {
+      if (!row.employeeCode?.trim()) throw new Error('Employee Code is required.')
+      if (!row.employeeName?.trim()) throw new Error('Employee Name is required.')
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month?.trim() ?? '')) {
+        throw new Error('Month must use YYYY-MM format.')
+      }
+      for (const field of Object.keys(row)) {
+        if (row[field]?.trim() && /ctc|increment|basic|allowance|arrears|gross|epf|esi|tds|deduction|advance|loan|salary|bonus/i.test(field)) {
+          const amount = numberFrom(row, field)
+          if (amount < 0) throw new Error(`${fieldLabel(field)} cannot be negative.`)
+        }
+      }
+      return
+    }
+
+    if (form.id === 'company-holidays') {
+      if (!row.holidayName?.trim()) throw new Error('Holiday Name is required.')
+      if (!row.holidayDate?.trim()) throw new Error('Holiday Date is required.')
+      if (Number.isNaN(Date.parse(row.holidayDate))) {
+        throw new Error('Holiday Date must be a valid date.')
+      }
+      return
+    }
+
+    if (form.id === 'designations') {
+      if (!row.designationCode?.trim()) throw new Error('Designation Code is required.')
+      if (!row.designation?.trim()) throw new Error('Designation is required.')
+      return
+    }
+
     const formType = hrFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
 
@@ -495,9 +533,13 @@ const validateImportRow = async (
     requiredNumber(row, 'shiftB')
     requiredNumber(row, 'shiftC')
 
-    const consumed = numberFrom(row, 'inputItemQtyConsumed')
-    if (consumed > 0 && !product.input_items[0]?.input_item_name) {
-      throw new Error('The selected output product has no input item to consume.')
+    for (let index = 0; index < 3; index += 1) {
+      const quantity = numberFrom(row, `inputItem${index + 1}QtyConsumed`)
+      if (quantity > 0 && !product.input_items[index]?.input_item_name) {
+        throw new Error(
+          `The selected output product has no input item ${index + 1} to consume.`
+        )
+      }
     }
     return
   }
@@ -768,6 +810,15 @@ const prepareRow = async (
       }
       return { operation: 'attendance', payload }
     }
+    if (form.id === 'company-holidays') {
+      return { operation: 'company-holiday', payload: row }
+    }
+    if (form.id === 'designations') {
+      return { operation: 'designation', payload: row }
+    }
+    if (form.id === 'salary') {
+      return { operation: 'salary-details', payload: row }
+    }
     const formType = hrFormTypes[form.id]
     if (!formType) throw new Error(`Import is not configured for ${form.title}.`)
     const payload: Record<string, unknown> = { ...row }
@@ -878,11 +929,15 @@ const prepareRow = async (
       (record) => record.output_product_name === row.productionProduct
     )
     if (!product) throw new Error(`Output product "${row.productionProduct}" was not found.`)
-    const consumed = numberFrom(row, 'inputItemQtyConsumed')
-    const inputName = product.input_items[0]?.input_item_name
-    if (consumed > 0 && !inputName) {
-      throw new Error('The selected output product has no input item to consume.')
-    }
+    const consumption = [0, 1, 2]
+      .map((index) => ({
+        input_item_name: product.input_items[index]?.input_item_name,
+        qty_consumed: numberFrom(row, `inputItem${index + 1}QtyConsumed`)
+      }))
+      .filter(
+        (item): item is { input_item_name: string; qty_consumed: number } =>
+          Boolean(item.input_item_name) && item.qty_consumed > 0
+      )
     return {
       operation: 'production-entry',
       payload: {
@@ -891,10 +946,15 @@ const prepareRow = async (
         shift_a: requiredNumber(row, 'shiftA'),
         shift_b: requiredNumber(row, 'shiftB'),
         shift_c: requiredNumber(row, 'shiftC'),
-        consumption: consumed > 0 && inputName
-          ? [{ input_item_name: inputName, qty_consumed: consumed }]
-          : []
+        consumption
       }
+    }
+  }
+
+  if (module === 'gl' && form.id === 'cost-element') {
+    return {
+      operation: 'gl-cost-element',
+      payload: { name: row.name.trim() }
     }
   }
 
@@ -994,6 +1054,37 @@ const downloadTemplate = (module: ModuleId, form: TemplateForm) => {
   }, 1000)
 }
 
+const downloadSavedRecords = (
+  module: ModuleId,
+  form: TemplateForm,
+  records: ViewRecord[]
+) => {
+  const headers = form.headerLabels ?? form.headers
+  const rows = records.map((record) =>
+    form.headers.map((header) => {
+      const value = fieldValue(record, header)
+      return value && typeof value === 'object' ? JSON.stringify(value) : value ?? ''
+    })
+  )
+  const workbook = XLSX.utils.book_new()
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows])
+  XLSX.utils.book_append_sheet(workbook, worksheet, worksheetNameFor(form.title))
+  const content = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
+  const blob = new Blob([content], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${module}-${form.id}-records.xlsx`
+  document.body.appendChild(anchor)
+  anchor.click()
+  window.setTimeout(() => {
+    anchor.remove()
+    URL.revokeObjectURL(url)
+  }, 1000)
+}
+
 const TempUploadDownload = ({ module }: Props) => {
   const forms = templateFormCatalogDownload[module]
   const [selectedFormId, setSelectedFormId] = useState(forms[0]?.id ?? '')
@@ -1062,17 +1153,35 @@ const TempUploadDownload = ({ module }: Props) => {
       const headers = parsedRows[0]?.map(cellToString)
 
       const expectedHeaders = selectedForm.headerLabels ?? selectedForm.headers
+      const legacyProductionEntryHeaders = [
+        'productionProduct',
+        'productionDate',
+        'shiftA',
+        'shiftB',
+        'shiftC',
+        'totalQty',
+        'inputItemQtyConsumed'
+      ]
+      const isLegacyProductionEntry =
+        module === 'production' &&
+        selectedForm.id === 'production-entry' &&
+        headers?.length === legacyProductionEntryHeaders.length &&
+        headers.every((header, index) => header === legacyProductionEntryHeaders[index])
       if (
         !headers ||
-        headers.length !== expectedHeaders.length ||
-        headers.some((header, index) => header !== expectedHeaders[index])
+        (!isLegacyProductionEntry &&
+          (headers.length !== expectedHeaders.length ||
+            headers.some((header, index) => header !== expectedHeaders[index])))
       ) {
         throw new Error('Excel columns must match the selected form template exactly.')
       }
 
+      const importFields = isLegacyProductionEntry
+        ? [...legacyProductionEntryHeaders.slice(0, -1), 'inputItem1QtyConsumed']
+        : selectedForm.headers
       const dataRows = parsedRows.slice(1)
         .map((cells) => Object.fromEntries(
-          selectedForm.headers.map((header, index) => [header, cellToString(cells[index])])
+          importFields.map((header, index) => [header, cellToString(cells[index])])
         ))
         .filter((row) => Object.values(row).some((value) => value !== ''))
 
@@ -1089,11 +1198,9 @@ const TempUploadDownload = ({ module }: Props) => {
         try {
           await validateImportRow(module, selectedForm, dataRows[index])
 
-          if (!(module === 'gl' && selectedForm.id === 'cost-element')) {
-            preparedRows.push(
-              await prepareRow(module, selectedForm, dataRows[index])
-            )
-          }
+          preparedRows.push(
+            await prepareRow(module, selectedForm, dataRows[index])
+          )
         } catch (rowError) {
           failures.push(
             `Row ${index + 2}: ${
@@ -1109,43 +1216,6 @@ const TempUploadDownload = ({ module }: Props) => {
         setError(
           `Excel validation failed. No records were saved.\n${failures.join('\n')}`
         )
-        return
-      }
-
-      // Cost Element uses its own API instead of the bulk-upload endpoint.
-      if (module === 'gl' && selectedForm.id === 'cost-element') {
-        let savedCount = 0
-        const saveErrors: string[] = []
-
-        for (let index = 0; index < dataRows.length; index += 1) {
-          setProgress(`Saving Cost Element ${index + 1} of ${dataRows.length}…`)
-
-          try {
-            await createGLCostElement({
-              name: dataRows[index].name.trim()
-            })
-            savedCount += 1
-          } catch (saveError) {
-            saveErrors.push(
-              `Row ${index + 2}: ${
-                saveError instanceof Error
-                  ? saveError.message
-                  : 'Unable to save Cost Element.'
-              }`
-            )
-          }
-        }
-
-        setProgress('')
-        setResult(
-          `Successfully imported ${savedCount} Cost Element record(s).`
-        )
-
-        if (saveErrors.length > 0) {
-          setError(saveErrors.join('\n'))
-        }
-
-        setFile(null)
         return
       }
 
@@ -1347,14 +1417,24 @@ const TempUploadDownload = ({ module }: Props) => {
             <section className="mt-3" aria-labelledby="view-records-title">
               <div className="d-flex justify-content-between align-items-center mb-2">
                 <h2 id="view-records-title" className="h6 mb-0">{selectedForm.title} Records</h2>
-                <button
-                  type="button"
-                  className="btn btn-outline-secondary btn-sm"
-                  disabled={isLoadingRecords}
-                  onClick={() => void showRecords()}
-                >
-                  Refresh
-                </button>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    disabled={isLoadingRecords || records.length === 0}
+                    onClick={() => downloadSavedRecords(module, selectedForm, records)}
+                  >
+                    Download Saved Records
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    disabled={isLoadingRecords}
+                    onClick={() => void showRecords()}
+                  >
+                    Refresh
+                  </button>
+                </div>
               </div>
               {isLoadingRecords ? (
                 <p className="small text-muted mb-0" role="status">Loading records…</p>

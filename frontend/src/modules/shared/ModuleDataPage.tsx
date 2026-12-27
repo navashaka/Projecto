@@ -29,6 +29,7 @@ import {
   getModuleFormRecord,
   getModuleFormResource,
   updateModuleFormRecord,
+  sendProformaToProduction,
   uploadModuleFormFile,
   createDesignation,
   getDesignations,
@@ -385,7 +386,7 @@ const salaryDetailsPayload = (values: Record<string, string>) => {
 }
 
 const purchaseFormTypes: Record<string, PurchaseFormType> = {
-  Vendor: 'vendors',
+  'Vendor Registration': 'vendors',
   'Advance Requisition': 'advance-requisitions',
   'Quotation Comparison': 'quotation-comparisons',
   'Purchase Order': 'orders'
@@ -409,9 +410,12 @@ export const ModuleDataPage = ({
 }: ModuleDataPageProps) => {
   const [records, setRecords] = useState<PageRecord[]>([])
   const [isSaving, setIsSaving] = useState(false)
+  const [sendingProductionId, setSendingProductionId] = useState<string | null>(null)
   const [isLoadingRecords, setIsLoadingRecords] = useState(false)
   const [error, setError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const [termsEditorOpen, setTermsEditorOpen] = useState(false)
+  const [termsEditorContent, setTermsEditorContent] = useState('')
   const [lookupOptions, setLookupOptions] = useState<Record<string, ModuleFormLookup[]>>({})
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [, setQuotationComparisonRevision] = useState(0)
@@ -467,11 +471,13 @@ export const ModuleDataPage = ({
   const isDesignationPage = module === 'hr' && title === 'Employee Hierarchy'
   const isCompanyHolidayPage = module === 'hr' && title === 'Company Holidays'
   const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
+  const isVendorRegistration = module === 'purchase' && title === 'Vendor Registration'
   const isInventoryDetailForm =
   itemFields.length > 0 &&
   (module === 'inventory' || module === 'purchase' ||
     (module === 'ar' &&
-      ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title)))
+      ['Invoice for Goods', 'Proforma Invoice', 'Quotation'].includes(title)))
+  const isInvoiceForGoods = module === 'ar' && title === 'Invoice for Goods'
   const isStockItemPage = module === 'inventory' && title === 'Stock Item'
   const isQuotationComparison =
     module === 'purchase' && title === 'Quotation Comparison'
@@ -487,6 +493,9 @@ export const ModuleDataPage = ({
   const isDeliveryChallanInward =
     module === 'inventory' && title === 'Delivery Challan (Inward)'
   const isProformaInvoice = module === 'ar' && title === 'Proforma Invoice'
+  const isArTermsEditorPage =
+    module === 'ar' &&
+    ['Quotation', 'Proforma Invoice', 'Invoice for Goods'].includes(title)
   const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
   const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
   const isHRRecordForm = Boolean(hrFormType)
@@ -918,7 +927,7 @@ export const ModuleDataPage = ({
             Promise.all(
               [...new Set([
                 ...fieldsRef.current,
-                ...((module === 'ar' && ['Quotation', 'Invoice'].includes(title)) ||
+                ...((module === 'ar' && ['Quotation', 'Invoice for Goods'].includes(title)) ||
                 isGoodsIssueSalePage
                   ? itemFieldsRef.current
                   : [])
@@ -1019,6 +1028,11 @@ export const ModuleDataPage = ({
 
   const formInput = (name: string) => formRef.current?.elements.namedItem(name) as
     (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)
+
+  const openTermsEditor = () => {
+    setTermsEditorContent(formInput('otherTermsAndConditions')?.value ?? '')
+    setTermsEditorOpen(true)
+  }
 
   const selectSavedValue = (field: ModulePageField, value: string) => {
     const input = formInput(field.name)
@@ -1368,35 +1382,120 @@ export const ModuleDataPage = ({
       }
     }
 
+    const fillInvoiceFromGoodsIssueSale = async (goodsIssueSaleId: string) => {
+      if (!goodsIssueSaleId) return
+      try {
+        const sale = await getModuleFormRecord(
+          'inventory',
+          'goods-issue-sales',
+          goodsIssueSaleId
+        )
+        const proformaId = String(sale.payload.saleNumber ?? '')
+        if (!proformaId) {
+          throw new Error('The Goods Issue (Sale) is not linked to a Proforma Invoice.')
+        }
+        const proforma = await getModuleFormRecord(
+          'ar',
+          'proforma-invoices',
+          proformaId
+        )
+        const quotationId = String(proforma.payload.quotationNumber ?? '')
+        const quotation = quotationId
+          ? await getModuleFormRecord('ar', 'quotations', quotationId)
+          : undefined
+        const customerId = String(proforma.payload.buyer ?? proforma.payload.consignee ?? '')
+        if (customerId) {
+          await Promise.all([
+            fillCustomer('buyer', customerId),
+            fillCustomer('consignee', customerId)
+          ])
+        }
+        const sourceTerms = quotation?.payload ?? proforma.payload
+        const populatedValues: Record<string, string> = {
+          goodsIssueSaleNumber: goodsIssueSaleId,
+          proformaInvoiceNumber: proformaId,
+          quotationNumber: quotationId,
+          termsOfDelivery: String(
+            sourceTerms.termsOfDelivery ?? sourceTerms.termsofdelivery ?? ''
+          ),
+          paymentTerms: String(
+            sourceTerms.paymentTerms ?? sourceTerms.paymentterms ?? ''
+          ),
+          otherTermsAndConditions: String(
+            sourceTerms.otherTermsAndConditions ??
+              proforma.payload.otherTermsAndConditions ??
+              ''
+          )
+        }
+        for (const name of [
+          'consigneeStreetNumber',
+          'consigneeStreetName',
+          'consigneeCity',
+          'consigneeState',
+          'consigneeCountry',
+          'consigneePin',
+          'consigneePan',
+          'consigneeGstin',
+          'buyerStreetNumber',
+          'buyerStreetName',
+          'buyerCity',
+          'buyerState',
+          'buyerCountry',
+          'buyerPin',
+          'buyerPan',
+          'buyerGstin'
+        ]) {
+          const value = proforma.payload[name]
+          if (value !== undefined && value !== null) {
+            populatedValues[name] = String(value)
+          }
+        }
+        if (customerId) {
+          populatedValues.buyer = customerId
+          populatedValues.consignee = String(
+            proforma.payload.consignee ?? customerId
+          )
+        }
+        setPendingFormValues(populatedValues)
+        Object.entries(populatedValues).forEach(([name, value]) => {
+          const input = formInput(name)
+          if (input) input.value = value
+        })
+      } catch (sourceError) {
+        setError(
+          sourceError instanceof Error
+            ? `Unable to load the selected Goods Issue (Sale): ${sourceError.message}`
+            : 'Unable to load the selected Goods Issue (Sale).'
+        )
+      }
+    }
+
     const fillInvoiceItemsFromGoodsIssueSales = async (
-      proformaInvoiceId: string
+      goodsIssueSaleId: string
     ) => {
       const requestKey = 'invoice-goods-issue-sales'
       geoRequests.current[requestKey] =
         (geoRequests.current[requestKey] ?? 0) + 1
       const requestId = geoRequests.current[requestKey]
       setInventoryItemRows([{ id: crypto.randomUUID() }])
-      setPendingFormValues({})
       setError('')
-      if (!proformaInvoiceId) return
+      if (!goodsIssueSaleId) return
 
       try {
-        const goodsIssueSales = await getModuleFormRecords(
+        const goodsIssueSale = await getModuleFormRecord(
           'inventory',
-          'goods-issue-sales'
+          'goods-issue-sales',
+          goodsIssueSaleId
         )
         if (geoRequests.current[requestKey] !== requestId) return
-        const sourceItems = goodsIssueSales.flatMap((sale) =>
-          String(sale.payload.saleNumber ?? '') === proformaInvoiceId &&
-          Array.isArray(sale.payload.items)
-            ? sale.payload.items
-                .filter(
-                  (item): item is Record<string, unknown> =>
-                    typeof item === 'object' && item !== null
-                )
-                .map((item) => ({ saleId: sale.id, item }))
-            : []
-        )
+        const sourceItems = Array.isArray(goodsIssueSale.payload.items)
+          ? goodsIssueSale.payload.items
+              .filter(
+                (item): item is Record<string, unknown> =>
+                  typeof item === 'object' && item !== null
+              )
+              .map((item) => ({ saleId: goodsIssueSale.id, item }))
+          : []
         if (!sourceItems.length) {
           setError(
             'No Goods Issue (Sale) items are linked to the selected Proforma Invoice.'
@@ -1476,7 +1575,7 @@ export const ModuleDataPage = ({
                 quantity,
                 rate,
                 uom,
-                value,
+                amount: value,
                 gstrate: gstRate,
                 gst: tax,
                 totalAmount
@@ -1496,20 +1595,22 @@ export const ModuleDataPage = ({
             itemValues[`inventoryItem_${rowId}_${field.name}`] =
               values[field.name as keyof typeof values] ?? ''
           })
-          total += Number(values.value || 0)
+          total += Number(values.amount || 0)
           gst += Number(values.gst || 0)
         })
         itemValues.total = total.toFixed(2)
         itemValues.gst = gst.toFixed(2)
         itemValues.grandTotal = (total + gst).toFixed(2)
-        itemValues.amountDue = (total + gst).toFixed(2)
         setInventoryItemRows(
           itemIds.map((id, index) => ({
             id,
             values: { inventoryIssueId: String(invoiceItems[index].saleId) }
           }))
         )
-        setPendingFormValues(itemValues)
+        setPendingFormValues((current) => ({
+          ...(current ?? {}),
+          ...itemValues
+        }))
       } catch (goodsIssueError) {
         if (geoRequests.current[requestKey] !== requestId) return
         setError(
@@ -1847,6 +1948,35 @@ export const ModuleDataPage = ({
               ''
           )
         }
+        const addresses = [
+          source.billToAddress,
+          [
+            source.billToStreetNumber,
+            source.billToStreetName,
+            source.billToCity,
+            source.billToState,
+            source.billToCountry,
+            source.billToPin
+          ].filter(Boolean).join(', '),
+          source.shipToAddress,
+          [
+            source.shipToStreetNumber,
+            source.shipToStreetName,
+            source.shipToCity,
+            source.shipToState,
+            source.shipToCountry,
+            source.shipToPin
+          ].filter(Boolean).join(', ')
+        ]
+          .map((address) => String(address ?? '').trim())
+          .filter((address, index, all) => Boolean(address) && all.indexOf(address) === index)
+        setLookupOptions((current) => ({
+          ...current,
+          'field:addressOfDelivery': addresses.map((address) => ({
+            id: address,
+            label: address
+          }))
+        }))
       }
       const countryField = fields.find(field => field.name === (prefix ? `${prefix}Country` : 'country'))
       if (countryField) {
@@ -1866,6 +1996,101 @@ export const ModuleDataPage = ({
       if (selection === 'consignee' && sameAsConsignee) copyConsigneeToBuyer()
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not load customer details.')
+    }
+  }
+
+  const fillProformaQuotation = async (quotationId: string) => {
+    const requestKey = 'proforma-quotation'
+    geoRequests.current[requestKey] = (geoRequests.current[requestKey] ?? 0) + 1
+    const requestId = geoRequests.current[requestKey]
+    if (!quotationId) return
+
+    try {
+      const quotation = await getModuleFormRecord('ar', 'quotations', quotationId)
+      if (geoRequests.current[requestKey] !== requestId) return
+      const payload = quotation.payload
+      const customerId = String(payload.customer ?? '')
+      if (customerId) {
+        await Promise.all([
+          fillCustomer('buyer', customerId),
+          fillCustomer('consignee', customerId)
+        ])
+      }
+      if (geoRequests.current[requestKey] !== requestId) return
+
+      const values: Record<string, string> = {
+        quotationNumber: quotationId,
+        termsOfDelivery: String(payload.termsOfDelivery ?? payload.termsofdelivery ?? ''),
+        paymentTerms: String(payload.paymentTerms ?? payload.paymentterms ?? ''),
+        otherTermsAndConditions: String(payload.otherTermsAndConditions ?? '')
+      }
+      const addressFields: Record<string, string> = {
+        consigneeStreetNumber: 'streetNumber',
+        consigneeStreetName: 'streetName',
+        consigneeCity: 'city',
+        consigneeState: 'state',
+        consigneeCountry: 'country',
+        consigneePin: 'pin',
+        buyerStreetNumber: 'streetNumber',
+        buyerStreetName: 'streetName',
+        buyerCity: 'city',
+        buyerState: 'state',
+        buyerCountry: 'country',
+        buyerPin: 'pin'
+      }
+      Object.entries(addressFields).forEach(([target, source]) => {
+        const value = payload[source]
+        if (value !== undefined && value !== null) values[target] = String(value)
+      })
+      if (customerId) {
+        values.buyer = customerId
+        values.consignee = customerId
+      }
+
+      const sourceItems = Array.isArray(payload.items)
+        ? payload.items.filter(
+            (item): item is Record<string, unknown> =>
+              typeof item === 'object' && item !== null
+          )
+        : []
+      if (!sourceItems.length) {
+        throw new Error('The selected Quotation has no item details.')
+      }
+      const rowIds = sourceItems.map(() => crypto.randomUUID())
+      const itemValues: Record<string, string> = { ...values }
+      sourceItems.forEach((item, index) => {
+        const rowId = rowIds[index]
+        const mapped: Record<string, string> = {
+          item: String(item.item ?? ''),
+          description: String(
+            item.specification ??
+              item.itemSpecification ??
+              item.description ??
+              ''
+          ),
+          quantity: String(item.quantity ?? ''),
+          rate: String(item.rate ?? ''),
+          value: String(item.amount ?? ''),
+          amount: String(item.amount ?? ''),
+          gstrate: String(item.gstRate ?? ''),
+          tax: String(item.gst ?? ''),
+          totalAmount: String(item.totalAmount ?? '')
+        }
+        itemFieldsRef.current.forEach((field) => {
+          itemValues[`inventoryItem_${rowId}_${field.name}`] =
+            mapped[field.name] ?? String(item[field.name] ?? '')
+        })
+      })
+      setInventoryItemRows(rowIds.map((id) => ({ id })))
+      setPendingFormValues(itemValues)
+      setError('')
+    } catch (quotationError) {
+      if (geoRequests.current[requestKey] !== requestId) return
+      setError(
+        quotationError instanceof Error
+          ? `Unable to load the selected Quotation: ${quotationError.message}`
+          : 'Unable to load the selected Quotation.'
+      )
     }
   }
 
@@ -2098,7 +2323,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
   if (!isGoodsIssueSalePage) prefixes.forEach((prefix) => {
     const quantity = getValue(`${prefix}_quantity`)
     const rate = getValue(`${prefix}_rate`)
-    const amountField = title === 'Invoice' ? 'value' : 'amount'
+    const amountField = 'amount'
 
     if (
       elements.some((input) => input.name === `${prefix}_quantity`) &&
@@ -2117,8 +2342,8 @@ const getInputForRow = (rowId: string, fieldName: string) =>
     }
   })
 
-  if (aggregateQuotationTotals || title === 'Invoice' || title === 'Gate Entry') {
-    const amountField = title === 'Invoice' ? 'value' : 'amount'
+  if (aggregateQuotationTotals || isInvoiceForGoods || title === 'Gate Entry') {
+    const amountField = 'amount'
     const itemAmount = elements
       .filter((input) =>
         input.name.startsWith('inventoryItem_') &&
@@ -2134,12 +2359,12 @@ const getInputForRow = (rowId: string, fieldName: string) =>
     setValue('total', itemAmount)
     setValue('gst', itemGst)
     setValue('grandTotal', itemAmount + itemGst)
-    if (title === 'Invoice') setValue('amountDue', itemAmount + itemGst)
   }
 }, [
   isIndentPage,
   isGoodsIssuePage,
   isGoodsIssueSalePage,
+  isInvoiceForGoods,
   isMRNPage,
   isDeliveryChallanOutward,
   isDeliveryChallanInward,
@@ -2241,7 +2466,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
                   ? undefined
                   : initialValue
             }
-            onChange={(event) => {
+            onChange={async (event) => {
               if (isGoodsIssueItemField) {
                 const selectedId = event.currentTarget.value
                 const selectedItem = goodsIssueIndentItems.find(
@@ -2292,6 +2517,30 @@ const getInputForRow = (rowId: string, fieldName: string) =>
                 }
                 if (event.currentTarget.form) {
                   calculateFormValues(event.currentTarget.form)
+                }
+              }
+              if (
+                module === 'ar' &&
+                title === 'Quotation' &&
+                field.name === 'item' &&
+                event.currentTarget.value
+              ) {
+                try {
+                  const stockItem = await getModuleFormRecord(
+                    'inventory',
+                    'stock-items',
+                    event.currentTarget.value
+                  )
+                  const specificationInput = getInputForRow(rowId, 'specification')
+                  if (specificationInput) {
+                    specificationInput.value = String(stockItem.payload.description ?? '')
+                  }
+                } catch (stockItemError) {
+                  setError(
+                    stockItemError instanceof Error
+                      ? `Unable to load the selected item's description: ${stockItemError.message}`
+                      : "Unable to load the selected item's description."
+                  )
                 }
               }
               if (
@@ -2472,7 +2721,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
               }
               if (
                 ((module === 'ar' &&
-                  (title === 'Invoice' || title === 'Proforma Invoice')) ||
+                  (isInvoiceForGoods || title === 'Proforma Invoice')) ||
                   module === 'purchase') &&
                 field.name.toLowerCase() === 'item' &&
                 event.currentTarget.value
@@ -2613,7 +2862,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
               isQuotationComparison && field.name === 'gstRate'
                 ? undefined
                 : field.name === 'serialNumber' &&
-                    title === 'Invoice' &&
+                    isInvoiceForGoods &&
                     rowIndex != null
                   ? String(rowIndex + 1)
                   : initialValue || field.defaultValue
@@ -2637,7 +2886,7 @@ const getInputForRow = (rowId: string, fieldName: string) =>
               isQuotationComparison && field.name === 'gstRate'
                 ? undefined
                 : field.name === 'serialNumber' &&
-                    title === 'Invoice' &&
+                    isInvoiceForGoods &&
                     rowIndex != null
                   ? String(rowIndex + 1)
                   : initialValue || field.defaultValue
@@ -2937,7 +3186,7 @@ if (
       setConditionalValues(normalizeConditionalValues(fields, record.values, lookupOptions))
       if (isInventoryDetailForm && record.data) {
         const collectionName =
-          module === 'purchase' && title === 'Vendor'
+          module === 'purchase' && title === 'Vendor Registration'
             ? 'addresses'
             : 'items'
         const storedItems = Array.isArray(record.data[collectionName])
@@ -2955,6 +3204,9 @@ if (
           itemFields.forEach((field) => {
             const value =
               item[field.name] ??
+              (isVendorRegistration && index === 0
+                ? record.values[field.name] ?? record.data?.[field.name]
+                : undefined) ??
               (isQuotationComparison &&
                 ['deliveryterms', 'paymentterms', 'additionalTerms&Conditions']
                   .includes(field.name)
@@ -3031,7 +3283,7 @@ if (
         setInventoryItemRows(
           itemIds.map((id, index) => ({
             id,
-            ...(module === 'ar' && title === 'Invoice'
+            ...(isInvoiceForGoods
               ? {
                   values: {
                     inventoryIssueId: String(
@@ -3042,9 +3294,18 @@ if (
               : {})
           }))
         )
+        if (isVendorRegistration && !storedItems.length) {
+          itemFields.forEach((field) => {
+            const value = record.values[field.name] ?? record.data?.[field.name]
+            if (value !== null && value !== undefined) {
+              itemValues[`inventoryItem_${itemIds[0]}_${field.name}`] =
+                String(value)
+            }
+          })
+        }
         if (
           module === 'purchase' &&
-          title === 'Vendor' &&
+          title === 'Vendor Registration' &&
           secondaryItemFieldsRef.current.length > 0
         ) {
           const storedBankAccounts = Array.isArray(record.data.bankAccounts)
@@ -3297,6 +3558,31 @@ if (
       )
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const submitProformaToProduction = async (record: PageRecord) => {
+    if (!window.confirm('Submit this Proforma Invoice to Production?')) return
+    setSendingProductionId(record.id)
+    setError('')
+    setSuccessMessage('')
+    try {
+      const saved = await sendProformaToProduction(record.id)
+      const updated = mapModuleFormRecord(saved, records.length)
+      setRecords((current) =>
+        current.map((item) => item.id === updated.id ? updated : item)
+      )
+      setSuccessMessage(
+        `${record.values.proformaNumber || 'Proforma Invoice'} submitted to Production.`
+      )
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? `Unable to submit Proforma Invoice to Production: ${submitError.message}`
+          : 'Unable to submit Proforma Invoice to Production.'
+      )
+    } finally {
+      setSendingProductionId(null)
     }
   }
 
@@ -3787,7 +4073,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
 
             if (isInventoryDetailForm) {
               const collectionName =
-                module === 'purchase' && title === 'Vendor'
+                module === 'purchase' && title === 'Vendor Registration'
                   ? 'addresses'
                   : 'items'
               const serializedItems =
@@ -3810,7 +4096,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                     )
                     itemValues.item = selectedItem?.item ?? ''
                   }
-                  if (module === 'ar' && title === 'Invoice') {
+                  if (isInvoiceForGoods) {
                     itemValues.inventoryIssueId =
                       row.values?.inventoryIssueId ?? ''
                   }
@@ -3844,6 +4130,17 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
               if (collectionName === 'addresses') {
                 values.addresses = values.items
                 delete values.items
+                const primaryAddress = serializedItems[0] ?? {}
+                for (const fieldName of [
+                  'streetNumber',
+                  'streetName',
+                  'city',
+                  'state',
+                  'country',
+                  'zipcode'
+                ]) {
+                  values[fieldName] = String(primaryAddress[fieldName] ?? '')
+                }
               }
               if (
                 module === 'purchase' &&
@@ -3883,7 +4180,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
 
             if (
               module === 'purchase' &&
-              title === 'Vendor' &&
+              title === 'Vendor Registration' &&
               secondaryItemFieldsRef.current.length > 0
             ) {
               values.bankAccounts = JSON.stringify(
@@ -4404,7 +4701,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       <h2 className="h5 border-bottom pb-2 mb-0">{field.section}</h2>
                     </div>
                   )}
-                  {module === 'ar' && (title === 'Invoice' || title === 'Proforma Invoice') && field.name === 'buyer' && (
+                  {module === 'ar' && (isInvoiceForGoods || title === 'Proforma Invoice') && field.name === 'buyer' && (
                     <div className="col-12 form-check ms-2">
                       <input id={`${fieldIdPrefix}-same-as-consignee`} className="form-check-input"
                         type="checkbox" checked={sameAsConsignee}
@@ -4576,9 +4873,16 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                           }
                           if (
                             module === 'ar' &&
-                            title === 'Invoice' &&
-                            field.name === 'proformaInvoiceNumber'
+                            title === 'Proforma Invoice' &&
+                            field.name === 'quotationNumber'
                           ) {
+                            await fillProformaQuotation(value)
+                          }
+                          if (
+                            isInvoiceForGoods &&
+                            field.name === 'goodsIssueSaleNumber'
+                          ) {
+                            await fillInvoiceFromGoodsIssueSale(value)
                             await fillInvoiceItemsFromGoodsIssueSales(value)
                           }
                           if (isMRNPage && field.name === 'purchaseOrderNumber') {
@@ -4658,7 +4962,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                   : String(quotationDate ?? '')
                             }
                           }
-                          if (module === 'ar' && (title === 'Invoice' || title === 'Proforma Invoice')) {
+                          if (module === 'ar' && (isInvoiceForGoods || title === 'Proforma Invoice')) {
                             if (field.name === 'consignee' || field.name === 'buyer') {
                               await fillCustomer(field.name, value)
                             }
@@ -4667,7 +4971,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                             await fillCustomer('customer', value)
                           }
                           if (sameAsConsignee && module === 'ar' &&
-                              (title === 'Invoice' || title === 'Proforma Invoice') &&
+                              (isInvoiceForGoods || title === 'Proforma Invoice') &&
                               field.name.startsWith('consignee')) copyConsigneeToBuyer()
                           if (field.actionOption && value === '__action__') {
                             event.currentTarget.value = ''
@@ -4707,7 +5011,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                           }
                           if (
   module === 'ar' &&
-  ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title) &&
+  ['Invoice for Goods', 'Proforma Invoice', 'Quotation'].includes(title) &&
   ['customer', 'consignee'].includes(field.name)
 ) {
                             const selectedCustomer = (
@@ -4778,7 +5082,31 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                               </option>
                             ))}
                       </select>
+                    ) : module === 'ar' &&
+                      title === 'Quotation' &&
+                      field.name === 'addressOfDelivery' ? (
+                      <>
+                        <input
+                          className="form-control"
+                          id={`${fieldIdPrefix}-${field.name}-${index}`}
+                          name={field.name}
+                          list={`${fieldIdPrefix}-${field.name}-addresses`}
+                          required={field.required ?? !isCandidateEnquiry}
+                          defaultValue={
+                            initialValues?.fields[field.name] ??
+                            field.defaultValue
+                          }
+                        />
+                        <datalist id={`${fieldIdPrefix}-${field.name}-addresses`}>
+                          {(lookupOptions['field:addressOfDelivery'] ?? []).map(
+                            (address) => (
+                              <option key={address.id} value={address.id} />
+                            )
+                          )}
+                        </datalist>
+                      </>
                     ) : field.type === 'textarea' ? (
+                      <>
                       <textarea
                         className="form-control"
                         id={`${fieldIdPrefix}-${field.name}-${index}`}
@@ -4786,7 +5114,9 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                         required={field.required ?? !isCandidateEnquiry}
                         readOnly={field.readOnly}
                         rows={3}
+                        defaultValue={initialValues?.fields[field.name]}
                       />
+                      </>
                     ) : (
                       <input
                         className="form-control"
@@ -4906,17 +5236,71 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
       if (igst) igst.value = String(Number((cgst + sgst).toFixed(4)))
     }
     if (sameAsConsignee && module === 'ar' &&
-        (title === 'Invoice' || title === 'Proforma Invoice') &&
+        (isInvoiceForGoods || title === 'Proforma Invoice') &&
         field.name.startsWith('consignee')) copyConsigneeToBuyer()
       onFieldChange?.(field.name, e.currentTarget.value)
   }}
                         />
                     )}
                   </div>
+                  {isVendorRegistration &&
+                    field.name === 'contactPersonName' && (
+                      <Fragment key="vendor-addresses">
+                        <div className="col-12 mt-2">
+                          <h2 className="h5 border-bottom pb-2 mb-0">
+                            {itemSectionTitle}
+                          </h2>
+                        </div>
+                        {inventoryItemRows.map((row, rowIndex) => (
+                          <Fragment key={row.id}>
+                            <div className="col-12">
+                              <div className="d-flex justify-content-between align-items-center">
+                                <strong>{itemSectionTitle} {rowIndex + 1}</strong>
+                                {inventoryItemRows.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline-danger btn-sm"
+                                    onClick={() =>
+                                      setInventoryItemRows((current) =>
+                                        current.filter((item) => item.id !== row.id)
+                                      )
+                                    }
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {itemFields.map((itemField) =>
+                              renderDynamicField(
+                                itemField,
+                                row.id,
+                                'inventoryItem',
+                                rowIndex
+                              )
+                            )}
+                          </Fragment>
+                        ))}
+                        <div className="col-12">
+                          <button
+                            type="button"
+                            className="btn btn-outline-primary"
+                            onClick={() =>
+                              setInventoryItemRows((current) => [
+                                ...current,
+                                { id: crypto.randomUUID() }
+                              ])
+                            }
+                          >
+                            {itemAddLabel}
+                          </button>
+                        </div>
+                      </Fragment>
+                    )}
                 </Fragment>
               )
             })}
-            {isInventoryDetailForm && (
+            {isInventoryDetailForm && !isVendorRegistration && (
   <Fragment>
     {!isQuotationComparison && (
       <div className="col-12 mt-2">
@@ -5286,64 +5670,81 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
   </Fragment>
 )}
             {fields.filter((field) => field.afterItems).map((field, index) => (
-              <div className={field.columnClass ?? 'col-md-6'} key={`after-items-${field.name}-${index}`}>
-                <label className="form-label" htmlFor={`${fieldIdPrefix}-${field.name}-after-items`}>
-                  {field.label}
-                </label>
-                {field.type === 'select' && field.lookup === 'pincodes' ? (
-                  <>
-                    <input
-                      className="form-control"
-                      id={`${fieldIdPrefix}-${field.name}-after-items`}
-                      name={field.name}
-                      list={`${fieldIdPrefix}-${field.name}-after-items-options`}
-                      required={field.required ?? !isCandidateEnquiry}
-                      readOnly={field.readOnly}
-                      defaultValue={field.defaultValue}
-                    />
-                    <datalist
-                      id={`${fieldIdPrefix}-${field.name}-after-items-options`}
-                    >
-                      {(lookupOptions[`field:${field.name}`] ??
-                        lookupOptions[field.lookup])?.map((option) => (
-                          <option key={option.id} value={option.id}>
-                            {option.label}
-                          </option>
-                        ))}
-                    </datalist>
-                  </>
-                ) : field.type === 'select' ? (
-                  <select
-                    className="form-select"
-                    id={`${fieldIdPrefix}-${field.name}-after-items`}
-                    name={field.name}
-                    required={field.required ?? !isCandidateEnquiry}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>
-                      Select {field.label.toLowerCase()}
+      <div className={field.columnClass ?? 'col-md-6'} key={`after-items-${field.name}-${index}`}>
+          <label className="form-label" htmlFor={`${fieldIdPrefix}-${field.name}-after-items`}>
+            {field.label}
+          </label>
+          {isArTermsEditorPage && field.name === 'otherTermsAndConditions' ? (
+            <>
+              <textarea
+                className="form-control"
+                id={`${fieldIdPrefix}-${field.name}-after-items`}
+                name={field.name}
+                required={field.required ?? !isCandidateEnquiry}
+                readOnly
+                onClick={openTermsEditor}
+                placeholder="Click to add terms and conditions"
+                rows={3}
+                defaultValue={
+                  initialValues?.fields[field.name] ??
+                  field.defaultValue
+                }
+              />
+            </>
+          ) : field.type === 'select' && field.lookup === 'pincodes' ? (
+            <>
+              <input
+                className="form-control"
+                id={`${fieldIdPrefix}-${field.name}-after-items`}
+                name={field.name}
+                list={`${fieldIdPrefix}-${field.name}-after-items-options`}
+                required={field.required ?? !isCandidateEnquiry}
+                readOnly={field.readOnly}
+                defaultValue={field.defaultValue}
+              />
+              <datalist
+                id={`${fieldIdPrefix}-${field.name}-after-items-options`}
+              >
+                {(lookupOptions[`field:${field.name}`] ??
+                  lookupOptions[field.lookup])?.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
                     </option>
-                    {field.options?.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="form-control"
-                    id={`${fieldIdPrefix}-${field.name}-after-items`}
-                    name={field.name}
-                    type={field.type ?? 'text'}
-                    required={field.required ?? !isCandidateEnquiry}
-                    readOnly={field.readOnly}
-                    defaultValue={
-                      initialValues?.fields[field.name] ??
-                      field.defaultValue
-                    }
-                  />
-                )}
-              </div>
+                  ))}
+              </datalist>
+            </>
+          ) : field.type === 'select' ? (
+            <select
+              className="form-select"
+              id={`${fieldIdPrefix}-${field.name}-after-items`}
+              name={field.name}
+              required={field.required ?? !isCandidateEnquiry}
+              defaultValue=""
+            >
+              <option value="" disabled>
+                Select {field.label.toLowerCase()}
+              </option>
+              {field.options?.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="form-control"
+              id={`${fieldIdPrefix}-${field.name}-after-items`}
+              name={field.name}
+              type={field.type ?? 'text'}
+              required={field.required ?? !isCandidateEnquiry}
+              readOnly={field.readOnly}
+              defaultValue={
+                initialValues?.fields[field.name] ??
+                field.defaultValue
+              }
+            />
+          )}
+      </div>
             ))}
             {secondaryItemFields.length > 0 && (
               <Fragment>
@@ -5410,6 +5811,81 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
               )}
             </div>
           </form>
+
+          {termsEditorOpen && (
+            <div
+              className="modal d-block"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ar-terms-editor-title"
+              style={{ background: 'rgba(0,0,0,0.45)' }}
+            >
+              <div
+                className="modal-dialog modal-dialog-scrollable"
+                style={{ width: 'min(230mm, 96vw)', maxWidth: '96vw' }}
+              >
+                <div className="modal-content">
+                  <div className="modal-header">
+                    <h2
+                      className="modal-title h5"
+                      id="ar-terms-editor-title"
+                    >
+                      Other Terms and Conditions
+                    </h2>
+                    <button
+                      type="button"
+                      className="btn-close"
+                      aria-label="Close"
+                      onClick={() => setTermsEditorOpen(false)}
+                    />
+                  </div>
+                  <div className="modal-body d-flex justify-content-center">
+                    <textarea
+                      className="form-control"
+                      aria-label="Other Terms and Conditions editor"
+                      value={termsEditorContent}
+                      onChange={(event) =>
+                        setTermsEditorContent(event.currentTarget.value)
+                      }
+                      style={{
+                        width: '210mm',
+                        maxWidth: '100%',
+                        minHeight: '297mm',
+                        resize: 'vertical',
+                        padding: '20mm',
+                        fontFamily: 'serif',
+                        lineHeight: 1.5
+                      }}
+                    />
+                  </div>
+                  <div className="modal-footer">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setTermsEditorOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        const input = formInput('otherTermsAndConditions')
+                        if (input) {
+                          input.value = termsEditorContent
+                          input.dispatchEvent(new Event('input', { bubbles: true }))
+                          input.dispatchEvent(new Event('change', { bubbles: true }))
+                        }
+                        setTermsEditorOpen(false)
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {isIndentPage && indentReviewValues && (
             <div
@@ -5555,13 +6031,13 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                           {record.data &&
                             Array.isArray(
                             record.data[
-                              module === 'purchase' && title === 'Vendor'
+                              module === 'purchase' && title === 'Vendor Registration'
                                 ? 'addresses'
                                 : 'items'
                             ]
                           )
                             ? (record.data[
-                                module === 'purchase' && title === 'Vendor'
+                                module === 'purchase' && title === 'Vendor Registration'
                                   ? 'addresses'
                                   : 'items'
                               ] as Record<string, unknown>[]).map((item, itemIndex) => {
@@ -5588,7 +6064,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                 )
                               })
                             : record.values[
-                                module === 'purchase' && title === 'Vendor'
+                                module === 'purchase' && title === 'Vendor Registration'
                                   ? 'addresses'
                                   : 'items'
                               ] ?? ''}
@@ -5610,6 +6086,24 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       )}
                       {canEditRecords && (
                         <td>
+                          {module === 'ar' &&
+                            title === 'Proforma Invoice' &&
+                            (record.data?.sentToProductionAt ? (
+                              <span className="badge text-bg-success me-2">
+                                Sent to Production
+                              </span>
+                            ) : (
+                              <button
+                                className="btn btn-sm btn-outline-success me-2"
+                                type="button"
+                                disabled={sendingProductionId === record.id}
+                                onClick={() => void submitProformaToProduction(record)}
+                              >
+                                {sendingProductionId === record.id
+                                  ? 'Submitting…'
+                                  : 'Send To Production'}
+                              </button>
+                            ))}
                           {module === 'purchase' &&
                             title === 'Quotation Comparison' &&
                             onCreatePurchaseOrder &&

@@ -1,18 +1,19 @@
+import json
+import tempfile
 from collections.abc import Iterator
 from datetime import datetime, time
-import json
 from pathlib import Path
-import tempfile
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     Computed,
     Date,
     DateTime,
-    JSON,
     Integer,
     MetaData,
     Numeric,
@@ -25,16 +26,21 @@ from sqlalchemy import (
     select,
     update,
 )
-import pytest
-from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_db
 from app.api.v1.bulk_upload import router
 from app.api.v1.purchases import router as purchases_router
-from app.hr.forms.router import FORM_RULES, _validate_payload
+from app.hr.company_holidays.models import CompanyHoliday
+from app.hr.company_holidays.router import router as company_holidays_router
+from app.hr.designations.models import Designation
+from app.hr.designations.router import router as designations_router
 from app.hr.forms.models import HRFormRecord
+from app.hr.forms.router import FORM_RULES, _validate_payload
 from app.hr.recruitment.models import UserEnquiry
+from app.hr.salary_details.models import SalaryDetails
+from app.hr.salary_details.router import router as salary_details_router
 from app.models.purchase_invoice import (
     PurchaseAdvanceRequisition,
     PurchaseOrder,
@@ -52,6 +58,7 @@ from app.modules.bank.models import (
 )
 from app.modules.gl.models import (
     ContraEntry,
+    CostElement,
     CreditNote,
     CreditNoteAccount,
     CreditNoteItem,
@@ -61,7 +68,8 @@ from app.modules.gl.models import (
     JournalEntry,
     JournalEntryItem,
 )
-from app.modules.module_forms.router import FORMS, _table, router as module_forms_router
+from app.modules.module_forms.router import FORMS, _table
+from app.modules.module_forms.router import router as module_forms_router
 from app.modules.production.models import (
     Production,
     ProductionConsumption,
@@ -140,6 +148,9 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             DebitNote,
             DebitNoteItem,
             DebitNoteAccount,
+            CompanyHoliday,
+            Designation,
+            SalaryDetails,
             Profile,
             BankPassbook,
             BankBook,
@@ -150,6 +161,22 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             BankReconciliation,
         ):
             create_sqlite_identity_table(engine, model)
+        CostElement.__table__.create(engine)
+        candidate_enquiries = Table(
+            "hr_candidate_enquiry",
+            MetaData(),
+            Column("id", Integer, primary_key=True),
+            Column("candidate_name", String(200), nullable=False),
+        )
+        on_employment = Table(
+            "hr_on_employment",
+            MetaData(),
+            Column("id", Integer, primary_key=True),
+            Column("employee_refno_id", Integer, nullable=False),
+            Column("employee_code", String(50), nullable=False),
+        )
+        candidate_enquiries.create(engine)
+        on_employment.create(engine)
         production_tables = [
             Production.__table__,
             ProductionInputItem.__table__,
@@ -241,6 +268,9 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
         app.include_router(router, prefix="/api/v1")
         app.include_router(module_forms_router, prefix="/api/v1")
         app.include_router(purchases_router, prefix="/api/v1")
+        app.include_router(company_holidays_router, prefix="/api/v1")
+        app.include_router(designations_router, prefix="/api/v1")
+        app.include_router(salary_details_router, prefix="/api/v1")
         app.dependency_overrides[get_db] = test_db
         try:
             with TestClient(app) as client:
@@ -1455,7 +1485,15 @@ def test_quotation_number_is_generated_when_blank_and_editable(
     base_payload = {
         "quotationDate": "2026-12-22",
         "customer": "1",
-        "items": [{"item": "1", "quantity": "2", "rate": "100", "amount": "200"}],
+        "otherTermsAndConditions": "First page\n\nSecond page",
+        "items": [{
+            "item": "1",
+            "specification": "Customer-specific finish",
+            "quantity": "2",
+            "rate": "100",
+            "amount": "200",
+            "gstRate": "18",
+        }],
     }
 
     generated = client.post(
@@ -1474,6 +1512,17 @@ def test_quotation_number_is_generated_when_blank_and_editable(
 
     assert generated.status_code == 201, generated.text
     assert generated.json()["payload"]["quotationNumber"].startswith("QUO-")
+    assert generated.json()["payload"]["otherTermsAndConditions"] == (
+        "First page\n\nSecond page"
+    )
+    assert generated.json()["payload"]["items"][0]["specification"] == (
+        "Customer-specific finish"
+    )
+    generated_item = generated.json()["payload"]["items"][0]
+    assert generated_item["gstRate"] == 18
+    assert "gst" in generated_item, generated_item
+    assert generated_item["gst"] == 36
+    assert generated_item["totalAmount"] == 236
     assert manual.status_code == 201, manual.text
     assert manual.json()["payload"]["quotationNumber"] == "QT-MANUAL"
 
@@ -1516,6 +1565,31 @@ def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
     )
     assert proforma_response.status_code == 201, proforma_response.text
     proforma = proforma_response.json()
+
+    submitted_response = client.post(
+        f"/api/v1/module-forms/ar/proforma-invoices/{proforma['id']}/send-to-production"
+    )
+    assert submitted_response.status_code == 200, submitted_response.text
+    submitted = submitted_response.json()
+    assert submitted["payload"]["sentToProductionAt"]
+    assert len(submitted["payload"]["items"]) == 2
+
+    duplicate_submission = client.post(
+        f"/api/v1/module-forms/ar/proforma-invoices/{proforma['id']}/send-to-production"
+    )
+    assert duplicate_submission.status_code == 200, duplicate_submission.text
+    assert (
+        duplicate_submission.json()["payload"]["sentToProductionAt"]
+        == submitted["payload"]["sentToProductionAt"]
+    )
+
+    pending_orders = client.get(
+        "/api/v1/module-forms/production/pending-orders"
+    )
+    assert pending_orders.status_code == 200, pending_orders.text
+    pending = pending_orders.json()
+    assert [item["id"] for item in pending] == [proforma["id"]]
+    assert len(pending[0]["payload"]["items"]) == 2
 
     lookup_response = client.get(
         "/api/v1/module-forms/inventory/lookups/proforma-invoices"
@@ -1560,6 +1634,8 @@ def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
     )
     assert response.status_code == 201, response.text
     sale = response.json()
+    assert sale["payload"]["goodsIssueNumber"].startswith("GIS-")
+    assert sale["payload"]["goodsIssueDateTime"]
     assert sale["payload"]["saleNumber"] == proforma["id"]
     assert str(sale["payload"]["saleOrderDate"])[:10] == "2026-12-22"
     assert sale["payload"]["totalQuantity"] == 7
@@ -1603,6 +1679,7 @@ def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
                 "invoiceDate": "2026-12-23",
                 "invoiceType": "Goods",
                 "proformaInvoiceNumber": str(proforma["id"]),
+                "goodsIssueSaleNumber": str(sale["id"]),
                 "items": [
                     {
                         "serialNumber": "1",
@@ -1636,6 +1713,7 @@ def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
     )
     assert invoice_response.status_code == 201, invoice_response.text
     invoice = invoice_response.json()
+    assert invoice["payload"]["goodsIssueSaleNumber"] == sale["id"]
     assert invoice["payload"]["items"][0]["inventoryIssueId"] == sale["id"]
     assert invoice["payload"]["items"][0]["quantity"] == 5
 
@@ -2448,3 +2526,163 @@ def test_create_organization_bulk_operation_persists_profile(
         profile = db.scalar(select(Profile))
         assert profile is not None
         assert profile.name_of_organization == "Test Organization"
+
+
+def test_hr_operational_templates_persist_to_their_module_tables(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    with sessions() as db:
+        db.execute(
+            insert(_table("hr_candidate_enquiry", db.get_bind())).values(
+                id=7,
+                candidate_name="Test Employee",
+            )
+        )
+        db.execute(
+            insert(_table("hr_on_employment", db.get_bind())).values(
+                id=1,
+                employee_refno_id=7,
+                employee_code="EMP-7",
+            )
+        )
+        db.commit()
+
+    rows = [
+        {
+            "operation": "company-holiday",
+            "payload": {
+                "holidayName": "Founders Day",
+                "holidayDate": "2026-01-01",
+                "location": "Head Office",
+                "holidayType": "Company holiday",
+                "description": "Annual holiday",
+            },
+        },
+        {
+            "operation": "designation",
+            "payload": {
+                "designationCode": "DES-1",
+                "designation": "Analyst",
+                "department": "Finance",
+                "reportingHead": "Manager",
+                "responsibilities": "Analysis",
+                "description": "Finance analyst",
+            },
+        },
+        {
+            "operation": "salary-details",
+            "payload": {
+                "employeeCode": "EMP-7",
+                "employeeName": "Test Employee",
+                "month": "2026-01",
+                "salaryOfferedCtc": "120000",
+                "basic": "10000",
+                "gross": "10000",
+                "totalDeductions": "1000",
+                "netSalary": "9000",
+                "totalCtc": "120000",
+                "epf": "500",
+                "employerEpf": "500",
+            },
+        },
+    ]
+
+    response = client.post("/api/v1/bulk-upload/", json={"rows": rows})
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {"count": 3}
+    holidays_response = client.get("/api/v1/company-holidays/")
+    designations_response = client.get("/api/v1/hr/designations/")
+    assert holidays_response.status_code == 200, holidays_response.text
+    assert designations_response.status_code == 200, designations_response.text
+    assert holidays_response.json()[0]["holiday_name"] == "Founders Day"
+    assert designations_response.json()[0]["designation_code"] == "DES-1"
+    with sessions() as db:
+        holiday = db.scalar(select(CompanyHoliday))
+        designation = db.scalar(select(Designation))
+        salary = db.scalar(select(SalaryDetails))
+        assert holiday is not None
+        assert holiday.holiday_name == "Founders Day"
+        assert designation is not None
+        assert designation.designation_code == "DES-1"
+        assert salary is not None
+        assert salary.employee_code == 7
+        assert salary.effective_date.isoformat() == "2026-01-01"
+        assert float(salary.epf_deduction) == 500
+        assert db.scalar(select(func.count()).select_from(HRFormRecord)) == 0
+
+
+def test_gl_cost_element_bulk_upload_rolls_back_the_entire_batch(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    response = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "gl-cost-element",
+                    "payload": {"name": "New Cost Element"},
+                },
+                {
+                    "operation": "gl-cost-element",
+                    "payload": {"name": "New Cost Element"},
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 409, response.text
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(CostElement)) == 0
+
+
+def test_production_entry_bulk_upload_persists_three_consumption_items(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    with sessions() as db:
+        production = Production(
+            output_product_name="Three-input product",
+            input_items=[
+                ProductionInputItem(input_item_name="Input one"),
+                ProductionInputItem(input_item_name="Input two"),
+                ProductionInputItem(input_item_name="Input three"),
+            ],
+        )
+        db.add(production)
+        db.commit()
+        production_id = production.id
+
+    response = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "production-entry",
+                    "payload": {
+                        "production_id": production_id,
+                        "production_date": "2026-12-01",
+                        "shift_a": 1,
+                        "shift_b": 2,
+                        "shift_c": 3,
+                        "consumption": [
+                            {"input_item_name": "Input one", "qty_consumed": 4},
+                            {"input_item_name": "Input two", "qty_consumed": 5},
+                            {"input_item_name": "Input three", "qty_consumed": 6},
+                        ],
+                    },
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    with sessions() as db:
+        entry = db.scalar(select(ProductionEntry))
+        assert entry is not None
+        assert [
+            (item.input_item_name, float(item.qty_consumed))
+            for item in entry.consumption
+        ] == [("Input one", 4.0), ("Input two", 5.0), ("Input three", 6.0)]

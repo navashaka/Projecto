@@ -13,7 +13,7 @@ const quotationDateDefault = (() => {
 export const CustomerPage = () => (
   <ModuleDataPage
     module="ar"
-    title="Customer"
+    title="Customer Registration"
     fields={[
       { name: 'customerName', label: 'Name' },
       { name: 'email', label: 'Email', type: 'email' },
@@ -66,17 +66,15 @@ export const CustomerPage = () => (
 )
 
 export const InvoicePage = () => (
-  <ModuleDataPage module="ar" title="Invoice" fields={[
+  <ModuleDataPage module="ar" title="Invoice for Goods" fields={[
     { name: 'invoiceNumber', label: 'Invoice number', readOnly: true, required: false },
     { name: 'invoiceDate', label: 'Invoice date', type: 'date', defaultValue: invoiceDateDefault },
-    { name: 'invoiceType', label: 'Invoice type', type: 'select', options: ['Goods', 'Services', 'Export'] },
     { name: 'dispatchType', label: 'Dispatch type', type: 'select', options: ['Direct', 'Transfer', 'OC Site'] },
-    { name: 'proformaInvoiceNumber', label: 'Proforma invoice number', type: 'select', lookup: 'proforma-invoices' },
+    { name: 'goodsIssueSaleNumber', label: 'Goods Issue Sale Number', type: 'select', lookup: 'goods-issue-sales' },
+    { name: 'proformaInvoiceNumber', label: 'Proforma invoice number', type: 'select', lookup: 'proforma-invoices', required: false },
     { name: 'quotationNumber', label: 'Quotation number', type: 'select', lookup: 'quotations' },
     { name: 'orderby', label: 'Order by' },
     { name: 'orderApprovedBy', label: 'Order approved by' },
-    { name: 'dueDate', label: 'Due date', type: 'date' },
-    { name: 'amountDue', label: 'Amount due', type: 'number', readOnly: true },
     { name: 'consignee', label: 'Consignee', section: 'Consignee', type: 'select', lookup: 'customers' },
     { name: 'consigneeStreetNumber', label: 'Street Number' },
     { name: 'consigneeStreetName', label: 'Street Name' },
@@ -100,14 +98,15 @@ export const InvoicePage = () => (
     { name: 'total', label: 'Total', type: 'number', readOnly: true, afterItems: true },
     { name: 'gst', label: 'GST', type: 'number', readOnly: true, afterItems: true },
     { name: 'grandTotal', label: 'Grand Total', type: 'number', readOnly: true, afterItems: true },
+    { name: 'termsOfDelivery', label: 'Delivery Terms', afterItems: true },
+    { name: 'paymentTerms', label: 'Payment Terms', afterItems: true },
+    { name: 'otherTermsAndConditions', label: 'Other Terms and Conditions', type: 'textarea', afterItems: true, required: false },
     { name: 'generateEwayBill', label: 'Generate E-way Bill', type: 'select', options: ['Yes', 'No'], required: false, afterItems: true },
     { name: 'generateEinvoice', label: 'Generate E-invoice', type: 'select', options: ['Yes', 'No'], required: false, afterItems: true },
-    { name: 'serviceInvoice', label: 'Service Invoice', type: 'select', options: ['Yes', 'No'], required: false, afterItems: true },
-    { name: 'exportInvoice', label: 'Export Invoice', type: 'select', options: ['Yes', 'No'], required: false, afterItems: true },
   ]} itemFields={[
     { name: 'serialNumber', label: 'S.No.', readOnly: true, required: false },
-    { name: 'item', label: 'Description', type: 'select', lookup: 'stock-items' },
-    { name: 'description', label: 'Description', readOnly: true },
+    { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
+    { name: 'description', label: 'Customer Requirements as per PO' },
     { name: 'hsn', label: 'HSN', readOnly: true },
     { name: 'quantity', label: 'Quantity', type: 'number' },
     { name: 'rate', label: 'Rate', type: 'number' },
@@ -208,8 +207,12 @@ export const ProformaInvoicePage = () => (
       { name: 'buyerRegion', label: 'Region' },
       { name: 'buyerPan', label: 'PAN' },
       { name: 'buyerGstin', label: 'GSTIN' },
+      { name: 'termsOfDelivery', label: 'Delivery Terms', afterItems: true, required: false },
+      { name: 'paymentTerms', label: 'Payment Terms', afterItems: true, required: false },
+      { name: 'otherTermsAndConditions', label: 'Other Terms and Conditions', type: 'textarea', afterItems: true, required: false },
     ]}
     itemFields={[
+      { name: 'item', label: 'Item', type: 'select', lookup: 'stock-items' },
       { name: 'description', label: 'Description' },
       { name: 'hsn', label: 'HSN' },
       { name: 'quantity', label: 'Quantity', type: 'number' },
@@ -249,10 +252,11 @@ export const QuotationPage = () => (
 
       { name: 'termsOfDelivery', label: 'Terms of Delivery', afterItems: true },
       { name: 'paymentTerms', label: 'Terms of Payment', afterItems: true },
+      { name: 'otherTermsAndConditions', label: 'Other Terms and Conditions', type: 'textarea', afterItems: true, required: false },
     ]}
     itemFields={[
       { name: 'item', label: 'Product / Item Description', type: 'select', lookup: 'stock-items' },
-      { name: 'specification', label: 'Item as per Specification' },
+      { name: 'specification', label: 'Item as per Customer Requirements' },
       { name: 'quantity', label: 'Quantity', type: 'number' },
       { name: 'rate', label: 'Rate', type: 'number' },
       { name: 'gstRate', label: 'GST Rate', type: 'number', readOnly: true, defaultValue: '18' },

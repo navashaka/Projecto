@@ -49,8 +49,8 @@ const menuItems = [
     id: 'ar',
     label: 'AR/CRM',
     submenu: [
-      { id: 'customer', label: 'Customer' },
-      { id: 'invoice', label: 'Invoice' },
+      { id: 'customer', label: 'Customer Registration' },
+      { id: 'invoice', label: 'Invoice for Goods' },
       { id: 'proforma-invoice', label: 'Proforma Invoice' },
       { id: 'quotation', label: 'Quotation' },
       { id: 'tax-invoice', label: 'Tax Invoice' }
@@ -76,7 +76,7 @@ const menuItems = [
     id: 'purchase',
     label: 'Purchase',
     submenu: [
-      { id: 'vendor', label: 'Vendor' },
+      { id: 'vendor', label: 'Vendor Registration' },
       { id: 'advance-requisition', label: 'Advance Requisition' },
       { id: 'quotation-comparison', label: 'Quotation Comparison' },
       { id: 'purchase-order', label: 'Purchase Order' },
@@ -86,6 +86,7 @@ const menuItems = [
     id: 'production',
     label: 'Production',
     submenu: [
+      { id: 'pending-orders', label: 'Pending Orders' },
       { id: 'production-output-product', label: 'Output Product' },
       { id: 'production-entry', label: 'Production Entry' }
     ]

@@ -6,6 +6,11 @@ const localDateValue = (date: Date) =>
 const localTimeValue = (date: Date) =>
   `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
 
+const goodsIssueDateTimeDefault = (() => {
+  const now = new Date()
+  return `${localDateValue(now)}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+})()
+
 const indentItemFields = [
   { name: 'product', label: 'Product', required: true },
   { name: 'itemDescription', label: 'Item Description', required: true },
@@ -282,13 +287,15 @@ export const GoodsIssueForConsumptionPage = () => (
 
 export const GoodsIssueForSalePage = () => (
   <ModuleDataPage module="inventory" title="Goods Issue (For Sale)" fields={[
+    { name: 'goodsIssueNumber', label: 'Goods Issue Number', readOnly: true, required: false },
+    { name: 'goodsIssueDateTime', label: 'Goods Issue Date and Time', type: 'datetime-local', defaultValue: goodsIssueDateTimeDefault },
     { name: 'saleNumber', label: 'Proforma Invoice Number', type: 'select', lookup: 'proforma-invoices' },
     { name: 'saleOrderDate', label: 'Proforma Invoice Date', type: 'date', readOnly: true, required: false },
     { name: 'createdBy', label: 'Created by', required: false, afterItems: true },
     { name: 'approvedBy', label: 'Approved by', required: false, afterItems: true }
   ]} itemFields={[
     { name: 'item', label: 'Item', type: 'select' },
-    { name: 'description', label: 'Description' },
+    { name: 'description', label: 'Item as per Customer Requirements' },
     { name: 'quantity', label: 'Quantity', type: 'number', columnClass: 'col-md-4' },
     { name: 'rate', label: 'Rate', type: 'number', columnClass: 'col-md-4' }
   ]} />

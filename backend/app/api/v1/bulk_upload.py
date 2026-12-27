@@ -8,10 +8,17 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db
 from app.hr.attendance import service as attendance_service
 from app.hr.attendance.schemas import AttendanceCreate
+from app.hr.company_holidays.models import CompanyHoliday
+from app.hr.company_holidays.schemas import CompanyHolidayCreate
+from app.hr.designations.models import Designation
+from app.hr.designations.schemas import DesignationCreate
+from app.hr.employee_references import resolve_candidate_reference
 from app.hr.forms.models import HRFormRecord
 from app.hr.forms.router import _validate_payload
 from app.hr.recruitment.schemas import UserEnquiryCreate
 from app.hr.recruitment.service import UserEnquiryService
+from app.hr.salary_details.models import SalaryDetails
+from app.hr.salary_details.schemas import SalaryDetailsCreate
 from app.modules.bank.models import (
     BankBook,
     BankPassbook,
@@ -32,8 +39,10 @@ from app.modules.bank.schemas import (
 )
 from app.modules.bank.service import BankService
 from app.modules.gl import service as gl_service
+from app.modules.gl.models import CostElement
 from app.modules.gl.schemas import (
     ContraEntryCreate,
+    CostElementCreate,
     CreditNoteCreate,
     DebitNoteCreate,
     JournalEntryCreate,
@@ -56,11 +65,15 @@ BulkOperation = Literal[
     "candidate-enquiry",
     "attendance",
     "hr-form",
+    "company-holiday",
+    "designation",
+    "salary-details",
     "purchase-form",
     "module-form",
     "bank-record",
     "bank-transaction",
     "gl-transaction",
+    "gl-cost-element",
     "production-product",
     "production-entry",
     "profile",
@@ -141,6 +154,69 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
         db.flush()
         return
 
+    if row.operation == "company-holiday":
+        payload = CompanyHolidayCreate.model_validate(row.payload)
+        db.add(CompanyHoliday(**payload.model_dump()))
+        db.flush()
+        return
+
+    if row.operation == "designation":
+        payload = DesignationCreate.model_validate(row.payload)
+        db.add(Designation(**payload.model_dump()))
+        db.flush()
+        return
+
+    if row.operation == "salary-details":
+        _validate_payload("salary", row.payload)
+        salary_fields = {
+            "employee_code": row.payload["employeeCode"],
+            "effective_date": f'{row.payload["month"]}-01',
+        }
+        salary_field_mapping = {
+            "salaryOfferedCtc": "salary_offered_ctc",
+            "yearlyIncrement": "yearly_increment",
+            "basic": "basic",
+            "allowance1": "allowance1",
+            "allowance2": "allowance2",
+            "allowance3": "allowance3",
+            "allowance4": "allowance4",
+            "allowance5": "allowance5",
+            "allowance6": "allowance6",
+            "arrears": "arrears",
+            "gross": "gross",
+            "epf": "epf_deduction",
+            "esiInsurance": "esi_insurance_deduction",
+            "tds": "tds",
+            "canteenDeductions": "canteen_deduction",
+            "advance": "advance_deduction",
+            "loanEmi": "loan_emi",
+            "totalDeductions": "total_deductions",
+            "netSalary": "net_salary",
+            "employerEpf": "epf_employer_share",
+            "employerEsi": "esi_employer_share",
+            "employerInsurance": "insurance_employer_share",
+            "transportAllowance": "transport_allowance",
+            "canteenAllowance": "canteen_allowance",
+            "bonus": "bonus",
+            "totalCtc": "total_ctc",
+        }
+        salary_fields.update(
+            {
+                target: row.payload[source]
+                for source, target in salary_field_mapping.items()
+                if row.payload.get(source) not in (None, "")
+            }
+        )
+        payload = SalaryDetailsCreate.model_validate(salary_fields)
+        candidate_id = resolve_candidate_reference(db, payload.employee_code)
+        if candidate_id is None:
+            raise ValueError("Employee code does not match an existing employee.")
+        salary_fields = payload.model_dump()
+        salary_fields["employee_code"] = candidate_id
+        db.add(SalaryDetails(**salary_fields))
+        db.flush()
+        return
+
     if row.operation == "purchase-form":
         form_type = _required_resource(row)
         try:
@@ -199,6 +275,15 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
         create_schema, creator = mapping
         payload = create_schema.model_validate(row.payload)
         creator(db, payload.model_dump(), commit=False)
+        return
+
+    if row.operation == "gl-cost-element":
+        payload = CostElementCreate.model_validate(row.payload)
+        name = payload.name.strip()
+        if not name:
+            raise ValueError("Cost Element name is required.")
+        db.add(CostElement(name=name))
+        db.flush()
         return
 
     if row.operation == "production-product":

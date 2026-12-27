@@ -1285,6 +1285,8 @@ class InventoryGoodsIssueSale(Base):
         Integer,
         nullable=True,
     )
+    goods_issue_no = Column(String(50), unique=True)
+    goods_issue_datetime = Column(DateTime)
 
     created_at = Column(
         DateTime,
