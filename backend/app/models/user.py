@@ -17,3 +17,5 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    pan_number: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    aadhaar_number: Mapped[str | None] = mapped_column(String(12), nullable=True)

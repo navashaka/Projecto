@@ -46,6 +46,7 @@ import {
   type SalaryDetailsRecord
 } from '../moduleFormsApi'
 import ModulePageFrame from './ModulePageFrame'
+import CandidateEnquiryEmail from '../../components/auth/CandidateEnquiryEmail'
 import { getProfiles } from '../profile/api'
 import type { ModuleId, ModulePageField, ModulePageInitialValues } from '../types'
 
@@ -4001,6 +4002,7 @@ if (
                 : 'Entries on this page are held in the current browser session and are not saved to the database yet.'}
             </div>
           )}
+          {isCandidateEnquiry && <CandidateEnquiryEmail />}
 
           {error && (
             <div className="alert alert-danger" role="alert">
