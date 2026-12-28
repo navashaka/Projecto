@@ -295,6 +295,13 @@ export const getHREmployeeByCode = async (employeeCode: string) =>
       `/api/v1/hr/forms/employees/by-code/${encodeURIComponent(employeeCode)}`
     )
     .then((response) => response.data)
+    .catch((error: unknown) => {
+      if (axios.isAxiosError<{ detail?: unknown }>(error)) {
+        const detail = error.response?.data?.detail
+        if (typeof detail === 'string') throw new Error(detail)
+      }
+      throw error
+    })
 
 export const createAttendanceRecord = async (
   payload: Record<string, string>,

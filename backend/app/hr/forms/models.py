@@ -17,3 +17,9 @@ class HRFormRecord(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+class EmployeeCodeSequence(Base):
+    __tablename__ = "hr_employee_code_sequence"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)

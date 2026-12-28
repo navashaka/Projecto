@@ -60,8 +60,13 @@ type ModuleDataPageProps = {
   secondaryItemSectionTitle?: string
   secondaryItemAddLabel?: string
   onSave?: (values: Record<string, string>) => Promise<unknown>
+  onRecordSaved?: (values: Record<string, string>) => void
   embedded?: boolean
-  onFieldChange?: (fieldName: string, value: string) => void
+  onFieldChange?: (
+    fieldName: string,
+    value: string,
+    formValues?: Record<string, string>
+  ) => void
   initialValues?: ModulePageInitialValues
   onCreatePurchaseOrder?: (
     values: ModulePageInitialValues,
@@ -87,6 +92,30 @@ type PageRecord = {
   values: Record<string, string>
   data?: Record<string, unknown>
 }
+const readFormValues = (form: HTMLFormElement): Record<string, string> =>
+  Array.from(form.elements).reduce<Record<string, string>>((values, element) => {
+    if (
+      (element instanceof HTMLInputElement ||
+        element instanceof HTMLSelectElement ||
+        element instanceof HTMLTextAreaElement) &&
+      element.name
+    ) {
+      values[element.name] = element.value
+    }
+    return values
+  }, {})
+
+const glGroupName = (record: PageRecord) =>
+  String(record.data?.groupName ?? record.data?.name ?? record.values.groupName ?? '')
+const glGroupParentId = (record: PageRecord) =>
+  String(record.data?.parentGroup ?? record.data?.parentGroupId ?? record.data?.parent_group_id ?? record.values.parentGroup ?? '')
+const isDefaultGLGroup = (record: PageRecord) => {
+  const value = record.data?.isDefault ?? record.data?.is_default
+  return value === true || ['yes', 'true', '1'].includes(String(value ?? '').toLowerCase())
+}
+const isDefaultGLGroupOption = (option: ModuleFormLookup) =>
+  option.isDefault === true ||
+  ['yes', 'true', '1'].includes(String(option.isDefault ?? '').toLowerCase())
 type BudgetRow = {
   type: string
   amount: string
@@ -185,16 +214,33 @@ const isFieldVisible = (
   !field.visibleWhen ||
   field.visibleWhen.every((condition) => {
     let value = values[condition.field] ?? ''
+    let lookup: string | undefined
+    const matchesValue = (candidate: string) =>
+      condition.lookupLabel && lookup === 'groups'
+        ? condition.values.some(
+            (expected) => expected.trim().toLowerCase() === candidate.trim().toLowerCase()
+          )
+        : condition.values.includes(candidate)
     if (condition.lookupLabel) {
-      const lookup = fields.find((candidate) => candidate.name === condition.field)?.lookup
-      const option = lookup
-        ? lookupOptions[lookup]?.find((item) => String(item.id) === value)
-        : undefined
+      lookup = fields.find((candidate) => candidate.name === condition.field)?.lookup
+      const options = lookup ? lookupOptions[lookup] ?? [] : []
+      let option = options.find((item) => String(item.id) === value)
+      if (lookup === 'groups' && option) {
+        const visited = new Set<string>()
+        while (option && !visited.has(String(option.id))) {
+          visited.add(String(option.id))
+          if (matchesValue(option.label)) return true
+          const parentId: number | string | null | undefined = option.parentGroupId
+          option = parentId == null
+            ? undefined
+            : options.find((item) => String(item.id) === String(parentId))
+        }
+      }
       value = option?.label ?? value
     }
     return condition.values.includes('*')
       ? Boolean(value)
-      : condition.values.includes(value)
+      : matchesValue(value)
   })
 
 const normalizeConditionalValues = (
@@ -403,6 +449,7 @@ export const ModuleDataPage = ({
   secondaryItemSectionTitle = 'Additional Details',
   secondaryItemAddLabel = '+ Add Details',
   onSave,
+  onRecordSaved,
   embedded = false,
   onFieldChange,
   initialValues,
@@ -455,6 +502,9 @@ export const ModuleDataPage = ({
   const geoRequests = useRef<Record<string, number>>({})
   const customerRequests = useRef<Record<string, number>>({})
   const [sameAsConsignee, setSameAsConsignee] = useState(false)
+  const [sameAsBillTo, setSameAsBillTo] = useState(false)
+  const [selectedGLMainGroupId, setSelectedGLMainGroupId] = useState('')
+  const [selectedGLSubgroupId, setSelectedGLSubgroupId] = useState('')
   const fieldsRef = useRef(fields)
   const itemFieldsRef = useRef(itemFields)
   const secondaryItemFieldsRef = useRef(secondaryItemFields)
@@ -502,6 +552,7 @@ export const ModuleDataPage = ({
   const isPurchaseRecordForm = Boolean(purchaseFormType)
   const moduleFormResource = getModuleFormResource(module, title)
   const isModuleRecordForm = Boolean(moduleFormResource)
+  const isGLGroupPage = module === 'gl' && moduleFormResource === 'groups'
   const canDeleteModuleRecord =
     isModuleRecordForm &&
     moduleFormResource !== 'fixed-assets' &&
@@ -510,6 +561,16 @@ export const ModuleDataPage = ({
   const fieldIdPrefix = embedded
     ? `${module}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
     : module
+  const glGroupRecords = isGLGroupPage ? records : []
+  const glGroupRoots = glGroupRecords.filter((group) => {
+    const parentId = glGroupParentId(group)
+    return !parentId || !glGroupRecords.some((candidate) => candidate.id === parentId)
+  })
+  const selectedGLSubgroups = selectedGLMainGroupId
+    ? glGroupRecords.filter(
+        (group) => glGroupParentId(group) === selectedGLMainGroupId
+      )
+    : []
 
   const [qualificationRows, setQualificationRows] = useState<DynamicRow[]>([
     { id: crypto.randomUUID() }
@@ -575,6 +636,8 @@ export const ModuleDataPage = ({
   const [employeeName, setEmployeeName] = useState('')
   const [designation, setDesignation] = useState('')
   const [department, setDepartment] = useState('')
+  const employeeLookupTimerRef = useRef<number | null>(null)
+  const employeeLookupRequestRef = useRef(0)
   const [placeToBeVisited, setPlaceToBeVisited] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
@@ -1043,30 +1106,37 @@ export const ModuleDataPage = ({
     } else input.value = value
   }
 
-  const loadGeo = async (countryField: ModulePageField, country: string, state: string, _pincode: string) => {
+  const loadGeo = async (
+    countryField: ModulePageField,
+    country: string,
+    state: string,
+    _pincode: string
+  ): Promise<ModuleFormLookup[]> => {
     const stateField = geoField(countryField, 'state')
     const pinField = geoField(countryField, 'pin')
     const key = countryField.name
     const requestId = (geoRequests.current[key] ?? 0) + 1
     geoRequests.current[key] = requestId
-    if (!country || !stateField?.lookup) return
+    if (!country || !stateField?.lookup) return []
     const countries = lookupOptions[countryField.lookup ?? 'countries'] ?? []
     const countryId = String(countries.find(option =>
       String(option.id) === country || option.label === country)?.id ?? country)
     try {
       const states = await getModuleFormLookups(module, stateField.lookup, { country_id: countryId })
-      if (geoRequests.current[key] !== requestId) return
+      if (geoRequests.current[key] !== requestId) return []
       setLookupOptions(current => ({ ...current, [`field:${stateField.name}`]: states }))
-      if (!state || !pinField?.lookup) return
+      if (!state || !pinField?.lookup) return states
       const stateOption = states.find(option => String(option.id) === state || option.label === state)
-      if (!stateOption) return
+      if (!stateOption) return states
       const pincodeList = await getModuleFormLookups(module, pinField.lookup, {
         country_id: countryId, state_name: stateOption.label
       })
-      if (geoRequests.current[key] !== requestId) return
+      if (geoRequests.current[key] !== requestId) return []
       setLookupOptions(current => ({ ...current, [`field:${pinField.name}`]: pincodeList }))
+      return states
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to load address dropdowns.')
+      return []
     }
   }
 
@@ -2108,19 +2178,72 @@ export const ModuleDataPage = ({
       String(formInput('buyerPin')?.value ?? ''))
   }
 
+  const copyBillToShipTo = async (changedField?: string) => {
+    const addressFields = [
+      ['billToAddress', 'shipToAddress'],
+      ['billToStreetNumber', 'shipToStreetNumber'],
+      ['billToStreetName', 'shipToStreetName'],
+      ['billToCity', 'shipToCity'],
+      ['billToState', 'shipToState'],
+      ['billToCountry', 'shipToCountry'],
+      ['billToPin', 'shipToPin'],
+      ['region', 'shipToRegion'],
+      ['billToPan', 'shipToPan'],
+      ['billToGstin', 'shipToGstin']
+    ]
+    const copyAll = !changedField ||
+      ['billToCountry', 'billToState', 'billToPin'].includes(changedField)
+    for (const [sourceName, targetName] of addressFields) {
+      if (!copyAll && sourceName !== changedField) continue
+      const source = formInput(sourceName)
+      const target = formInput(targetName)
+      if (source && target) target.value = source.value
+    }
+
+    const countryField = fields.find((field) => field.name === 'shipToCountry')
+    const stateField = fields.find((field) => field.name === 'shipToState')
+    const pinField = fields.find((field) => field.name === 'shipToPin')
+    if (!copyAll || !countryField || !stateField) return
+
+    const country = String(formInput('shipToCountry')?.value ?? '')
+    const state = String(formInput('billToState')?.value ?? '')
+    const pin = String(formInput('billToPin')?.value ?? '')
+    const states = country
+      ? await loadGeo(countryField, country, state, pin)
+      : []
+    requestAnimationFrame(() => {
+      const selectedState = states.find(
+        (option) => option.label === state || String(option.id) === state
+      )
+      const shipState = formInput(stateField.name)
+      if (selectedState && shipState instanceof HTMLSelectElement) {
+        shipState.value = String(selectedState.id)
+      }
+      const shipPin = pinField ? formInput(pinField.name) : null
+      if (shipPin) shipPin.value = pin
+    })
+  }
+
   const lookupEmployee = async (code: string) => {
     if (!code.trim()) return
 
+    const requestId = ++employeeLookupRequestRef.current
     try {
       setLookupMessage('Searching employee...')
 
       const data = await getHREmployeeByCode(code.trim())
+      if (requestId !== employeeLookupRequestRef.current) return
       setEmployeeName(data.employee_name ?? '')
       setDesignation(data.designation ?? '')
       setDepartment(data.department ?? '')
       setLookupMessage('Employee details loaded.')
-    } catch {
-      setLookupMessage('Employee details could not be loaded. Please verify the employee code and API connection.')
+    } catch (error) {
+      if (requestId !== employeeLookupRequestRef.current) return
+      setLookupMessage(
+        error instanceof Error
+          ? error.message
+          : 'Employee details could not be loaded. Please verify the employee code and API connection.'
+      )
     }
   }
 
@@ -2830,11 +2953,13 @@ const getInputForRow = (rowId: string, fieldName: string) =>
                     key={option.id}
                     value={option.id}
                     style={
-                      module === 'inventory' &&
-                      field.lookup === 'stock-groups' &&
-                      isDefaultStockGroup(option.label)
-                        ? { fontWeight: 700 }
-                        : undefined
+                      module === 'gl' && field.lookup === 'groups'
+                        ? { fontWeight: isDefaultGLGroupOption(option) ? 700 : 400 }
+                        : module === 'inventory' &&
+                            field.lookup === 'stock-groups' &&
+                            isDefaultStockGroup(option.label)
+                          ? { fontWeight: 700 }
+                          : undefined
                     }
                   >
                     {option.label}
@@ -3075,6 +3200,11 @@ if (
   }
 
   const editRecord = (record: PageRecord) => {
+    if (isGLGroupPage) {
+      const parentId = glGroupParentId(record)
+      setSelectedGLMainGroupId(parentId)
+      setSelectedGLSubgroupId(parentId ? record.id : '')
+    }
     if (isCandidateEnquiry && record.data) {
       const pendingValues: Record<string, string> = {}
       fields.forEach((field, index) => {
@@ -3591,6 +3721,7 @@ if (
     setConditionalValues({})
     setShowReview(false)
     setSameAsConsignee(false)
+    setSameAsBillTo(false)
     setError('')
     setSuccessMessage('')
     setBudgets([{ type: '', amount: '' }])
@@ -3653,6 +3784,10 @@ if (
                 value={employeeCode}
                 onChange={(e) => {
                   const code = e.target.value
+                  employeeLookupRequestRef.current += 1
+                  if (employeeLookupTimerRef.current !== null) {
+                    window.clearTimeout(employeeLookupTimerRef.current)
+                  }
                   setEmployeeCode(code)
                   setEmployeeName('')
                   setDesignation('')
@@ -3660,7 +3795,8 @@ if (
                   setLookupMessage('')
 
                   if (code.trim()) {
-                    window.setTimeout(() => {
+                    employeeLookupTimerRef.current = window.setTimeout(() => {
+                      employeeLookupTimerRef.current = null
                       void lookupEmployee(code)
                     }, 400)
                   }
@@ -3880,7 +4016,26 @@ if (
             <p className="text-muted" role="status">Loading {title.toLowerCase()} records…</p>
           )}
 
-          <form ref={formRef} className="row g-3 mb-4" onSubmit={async (event) => {
+          <form
+            ref={formRef}
+            className="row g-3 mb-4"
+            onChange={(event) => {
+              const target = event.target
+              if (
+                !(target instanceof HTMLInputElement) &&
+                !(target instanceof HTMLSelectElement) &&
+                !(target instanceof HTMLTextAreaElement)
+              ) return
+              if (
+                !sameAsBillTo ||
+                module !== 'ar' ||
+                title !== 'Customer Registration'
+              ) return
+              if (target.name.startsWith('billTo') || target.name === 'region') {
+                void copyBillToShipTo(target.name)
+              }
+            }}
+            onSubmit={async (event) => {
             event.preventDefault()
             const form = event.currentTarget
             if (
@@ -4342,6 +4497,11 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                     )
                   : [...current, savedRecord]
               )
+              if (isOnEmployment) {
+                setSuccessMessage(
+                  `On Employment saved. Employee code: ${String(savedHRForm.payload.employeeCode ?? '')}`
+                )
+              }
             } else if (purchaseFormType && savedPurchaseForm) {
               const savedRecord = mapPurchaseFormRecord(savedPurchaseForm, records.length)
               setRecords((current) =>
@@ -4405,6 +4565,8 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
             }
             form.reset()
             setConditionalValues({})
+            setSameAsBillTo(false)
+            onRecordSaved?.(values)
 
             if (isCandidateEnquiry) {
               setQualificationRows([{ id: crypto.randomUUID() }])
@@ -4714,6 +4876,29 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       </label>
                     </div>
                   )}
+                  {module === 'ar' &&
+                    title === 'Customer Registration' &&
+                    field.name === 'shipToStreetNumber' && (
+                      <div className="col-12 form-check ms-2">
+                        <input
+                          id={`${fieldIdPrefix}-same-as-bill-to`}
+                          className="form-check-input"
+                          type="checkbox"
+                          checked={sameAsBillTo}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked
+                            setSameAsBillTo(checked)
+                            if (checked) void copyBillToShipTo()
+                          }}
+                        />
+                        <label
+                          className="form-check-label"
+                          htmlFor={`${fieldIdPrefix}-same-as-bill-to`}
+                        >
+                          Same as Bill To Address
+                        </label>
+                      </div>
+                    )}
                   <div className={field.columnClass ?? 'col-md-6'}>
                     <label
                       className="form-label"
@@ -4722,7 +4907,71 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                       {field.label}
                     </label>
 
-                    {field.type === 'select' && field.lookup === 'pincodes' ? (
+                    {isGLGroupPage && field.name === 'parentGroup' ? (
+                      <>
+                        <select
+                          className="form-select"
+                          id={`${fieldIdPrefix}-${field.name}-${index}`}
+                          name={field.name}
+                          value={selectedGLMainGroupId}
+                          onChange={(event) => {
+                            setSelectedGLMainGroupId(event.currentTarget.value)
+                            setSelectedGLSubgroupId('')
+                          }}
+                        >
+                          <option value="">Select main group</option>
+                          {glGroupRoots
+                            .filter((group) => group.id !== editingRecordId)
+                            .map((group) => (
+                              <option
+                                key={group.id}
+                                value={group.id}
+                                style={{ fontWeight: isDefaultGLGroup(group) ? 700 : 400 }}
+                              >
+                                {glGroupName(group)}
+                              </option>
+                            ))}
+                        </select>
+                        {selectedGLSubgroups.length > 0 && (
+                          <>
+                            <label
+                              className="form-label mt-2"
+                              htmlFor={`${fieldIdPrefix}-subgroup-${index}`}
+                            >
+                              Subgroup
+                            </label>
+                            <select
+                              className="form-select"
+                              id={`${fieldIdPrefix}-subgroup-${index}`}
+                              value={selectedGLSubgroupId}
+                              onChange={(event) => {
+                                const subgroupId = event.currentTarget.value
+                                const subgroup = selectedGLSubgroups.find(
+                                  (group) => group.id === subgroupId
+                                )
+                                if (!subgroup) {
+                                  setSelectedGLSubgroupId('')
+                                  return
+                                }
+                                setSelectedGLSubgroupId(subgroupId)
+                                if (!isDefaultGLGroup(subgroup)) editRecord(subgroup)
+                              }}
+                            >
+                              <option value="">Select subgroup</option>
+                              {selectedGLSubgroups.map((group) => (
+                                <option
+                                  key={group.id}
+                                  value={group.id}
+                                  style={{ fontWeight: isDefaultGLGroup(group) ? 700 : 400 }}
+                                >
+                                  {glGroupName(group)}
+                                </option>
+                              ))}
+                            </select>
+                          </>
+                        )}
+                      </>
+                    ) : field.type === 'select' && field.lookup === 'pincodes' ? (
                       <>
                         <input
                           className="form-control"
@@ -5044,7 +5293,13 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                               }
                             })
                           }
-                          onFieldChange?.(field.name, value)
+                          onFieldChange?.(
+                            field.name,
+                            value,
+                            formRef.current
+                              ? { ...readFormValues(formRef.current), [field.name]: value }
+                              : { [field.name]: value }
+                          )
                         }}
                       >
                         <option value="" disabled>
@@ -5066,11 +5321,13 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                 key={option.id}
                                 value={option.id}
                                 style={
-                                  module === 'inventory' &&
-                                  field.lookup === 'stock-groups' &&
-                                  isDefaultStockGroup(option.label)
-                                    ? { fontWeight: 700 }
-                                    : undefined
+                                  module === 'gl' && field.lookup === 'groups'
+                                    ? { fontWeight: isDefaultGLGroupOption(option) ? 700 : 400 }
+                                    : module === 'inventory' &&
+                                        field.lookup === 'stock-groups' &&
+                                        isDefaultStockGroup(option.label)
+                                      ? { fontWeight: 700 }
+                                      : undefined
                                 }
                               >
                                 {option.label}
@@ -5123,6 +5380,7 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                         id={`${fieldIdPrefix}-${field.name}-${index}`}
                         name={field.name}
                         type={field.type ?? 'text'}
+                        step={field.step}
                         required={field.required ?? !isCandidateEnquiry}
                           readOnly={field.readOnly || (module === 'gl' && (title === 'Create HSN' || title === 'Create SAC') && field.name === 'igstRate')}
                           defaultValue={
@@ -6014,6 +6272,10 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                             field.name === 'nameOfGroup' &&
                             isDefaultStockGroup(record.values[field.name] ?? '')
                               ? { fontWeight: 700 }
+                              : isGLGroupPage &&
+                                field.name === 'groupName' &&
+                                isDefaultGLGroup(record)
+                                ? { fontWeight: 700 }
                               : undefined
                           }
                         >
@@ -6127,20 +6389,24 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                 Create PO
                               </button>
                             ))}
-                          <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>
-                            Edit
-                          </button>
-                          {(isPurchaseRecordForm || canDeleteModuleRecord) && (
-                            <button
-                              className="btn btn-sm btn-outline-danger ms-2"
-                              type="button"
-                              disabled={isSaving}
-                              onClick={() => void (isModuleRecordForm
-                                ? deleteModuleRecordFromList(record)
-                                : deletePurchaseRecordFromList(record))}
-                            >
-                              Delete
-                            </button>
+                          {!(isGLGroupPage && isDefaultGLGroup(record)) && (
+                            <>
+                              <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>
+                                Edit
+                              </button>
+                              {(isPurchaseRecordForm || canDeleteModuleRecord) && (
+                                <button
+                                  className="btn btn-sm btn-outline-danger ms-2"
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() => void (isModuleRecordForm
+                                    ? deleteModuleRecordFromList(record)
+                                    : deletePurchaseRecordFromList(record))}
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </>
                           )}
                         </td>
                       )}

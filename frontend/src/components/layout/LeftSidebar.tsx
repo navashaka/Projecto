@@ -31,8 +31,7 @@ const menuItems = [
       { id: 'hsn', label: 'HSN' },
       { id: 'sac', label: 'SAC' },
       { id: 'bank-account', label: 'Bank Account' },
-      { id: 'bank-occ-account', label: 'Bank OCC Account / OD Account / CC Account' },
-      { id: 'cheque-range', label: 'Cheque Range' },
+      { id: 'cheque-range', label: 'Check Book' },
       { id: 'od-limit', label: 'OD Limit' },
       { id: 'fixed-assets', label: 'Fixed Assets' },
       { id: 'secured-loans', label: 'Secured Loans' },
@@ -52,8 +51,7 @@ const menuItems = [
       { id: 'customer', label: 'Customer Registration' },
       { id: 'invoice', label: 'Invoice for Goods' },
       { id: 'proforma-invoice', label: 'Proforma Invoice' },
-      { id: 'quotation', label: 'Quotation' },
-      { id: 'tax-invoice', label: 'Tax Invoice' }
+      { id: 'quotation', label: 'Quotation' }
     ]
   },
   {
@@ -103,10 +101,7 @@ const menuItems = [
   label: 'Bank',
   submenu: [
     { id: 'bank-account', label: 'Bank Account' },
-    { id: 'bank-occ-account', label: 'Bank OCC Account' },
-    { id: 'od-account', label: 'OD Account' },
-    { id: 'cc-account', label: 'CC Account' },
-    { id: 'cheque-range', label: 'Cheque Range' },
+    { id: 'cheque-range', label: 'Check Book' },
     { id: 'od-limit', label: 'OD Limit' },
     { id: 'bank-passbook', label: 'Bank Passbook' },
     { id: 'bank-receipt', label: 'Receipt' },
@@ -186,7 +181,10 @@ const LeftSidebar = ({ selection, onSelectPage }: LeftSidebarProps) => {
                         setSelectedModule(activeModule.id)
                         onSelectPage({
                           module: activeModule.id,
-                          page: option.id
+                          page: option.id,
+                          ...(option.id === 'bank-account' && selection?.bankAccountPrefill
+                            ? { bankAccountPrefill: selection.bankAccountPrefill }
+                            : {}),
                         })
                       }}
                     >

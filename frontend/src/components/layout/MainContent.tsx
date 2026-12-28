@@ -20,6 +20,8 @@ type MainContentProps = {
 type ModulePageProps = {
   onSelectPage?: (selection: ModulePageSelection) => void
   initialValues?: ModulePageInitialValues
+  page?: string
+  selectionModule?: ModuleId
 }
 
 const MainContent = ({ selection, onSelectPage }: MainContentProps) => {
@@ -57,9 +59,11 @@ const MainContent = ({ selection, onSelectPage }: MainContentProps) => {
           <TaxApplicabilityPage onSelectPage={onSelectPage} />
         ) : selection && SelectedPage ? (
           <SelectedPage
-            key={`${selection.module}-${selection.page}-${selection.purchaseOrderPrefill ? JSON.stringify(selection.purchaseOrderPrefill) : 'normal'}`}
+            key={`${selection.module}-${selection.page}-${selection.purchaseOrderPrefill ? JSON.stringify(selection.purchaseOrderPrefill) : ''}-${selection.bankAccountPrefill ? JSON.stringify(selection.bankAccountPrefill) : 'normal'}`}
             onSelectPage={onSelectPage}
-            initialValues={selection.purchaseOrderPrefill}
+            initialValues={selection.bankAccountPrefill ?? selection.purchaseOrderPrefill}
+            page={selection.page}
+            selectionModule={selection.module}
           />
         ) : (
           <div className="border border-dashed rounded bg-light d-flex align-items-center justify-content-center text-muted" style={{ minHeight: '38vh' }}>

@@ -5,11 +5,12 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.hr.designations.models import Designation
-from app.hr.forms.models import HRFormRecord
+from app.hr.forms.models import EmployeeCodeSequence, HRFormRecord
 from app.hr.forms.schemas import HRFormRecordCreate, HRFormRecordRead, HRFormRecordUpdate
 
 router = APIRouter(prefix="/hr/forms", tags=["hr-forms"])
@@ -145,7 +146,7 @@ FORM_RULES: dict[str, dict[str, FieldRule]] = {
         "netSalary employerEpfShare employerEsiShare employerInsurance transportAllowance canteenAllowance bonus "
         "otherContributionName otherContribution totalCtc healthInsurance healthInsuranceDate workEmail "
         "employeeSignature",
-        optional="epfUan esi yearlyIncrement incrementYear allowance1 allowance2 allowance3 allowance4 allowance5 "
+        optional="employeeCode epfUan esi yearlyIncrement incrementYear allowance1 allowance2 allowance3 allowance4 allowance5 "
         "allowance6 additionalAllowanceName additionalAllowance arrears epf esiInsurance tds canteenDeductions "
         "advance loanEmi otherDeductionName otherDeduction employerEpfShare employerEsiShare employerInsurance "
         "transportAllowance canteenAllowance bonus otherContributionName otherContribution healthInsurance "
@@ -301,16 +302,41 @@ def _validate_employment_designation(
         )
 
 
+def _assign_employee_code(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    sequence = EmployeeCodeSequence()
+    db.add(sequence)
+    db.flush()
+    if sequence.id is None:
+        raise RuntimeError("Unable to allocate an employee code.")
+    return {**payload, "employeeCode": f"EMP{sequence.id:06d}"}
+
+
+def create_hr_form_record_in_session(
+    db: Session,
+    form_type: str,
+    payload: dict[str, Any],
+    *,
+    validate_designation: bool = True,
+) -> HRFormRecord:
+    record_payload = dict(payload)
+    _validate_payload(form_type, record_payload)
+    if validate_designation:
+        _validate_employment_designation(form_type, record_payload, db)
+    if form_type == "on-employment":
+        record_payload = _assign_employee_code(db, record_payload)
+    record = HRFormRecord(form_type=form_type, payload=record_payload)
+    db.add(record)
+    db.flush()
+    return record
+
+
 @router.post("/{form_type}", response_model=HRFormRecordRead, status_code=status.HTTP_201_CREATED)
 def create_hr_form_record(
     form_type: str,
     body: HRFormRecordCreate,
     db: Session = Depends(get_db),
 ) -> HRFormRecord:
-    _validate_payload(form_type, body.payload)
-    _validate_employment_designation(form_type, body.payload, db)
-    record = HRFormRecord(form_type=form_type, payload=body.payload)
-    db.add(record)
+    record = create_hr_form_record_in_session(db, form_type, body.payload)
     db.commit()
     db.refresh(record)
     return record
@@ -318,17 +344,52 @@ def create_hr_form_record(
 
 @router.get("/employees/by-code/{employee_code}")
 def get_hr_employee_by_code(employee_code: str, db: Session = Depends(get_db)) -> dict[str, str]:
+    normalized_code = employee_code.strip().upper()
+    employment = (
+        db.query(HRFormRecord)
+        .filter(
+            HRFormRecord.form_type == "on-employment",
+            func.upper(HRFormRecord.payload["employeeCode"].as_string()) == normalized_code,
+        )
+        .order_by(HRFormRecord.id.desc())
+        .first()
+    )
+    if employment is not None:
+        payload = employment.payload
+        designation_value = str(payload.get("designation", ""))
+        try:
+            designation_record = db.get(Designation, int(designation_value))
+        except ValueError:
+            designation_record = None
+        return {
+            "employee_code": str(payload.get("employeeCode", "")),
+            "employee_name": str(
+                payload.get("employeeName") or payload.get("accountName") or payload.get("name") or ""
+            ),
+            "designation": (
+                designation_record.designation_name
+                if designation_record is not None
+                else designation_value
+            ),
+            "department": str(
+                payload.get("department")
+                or (designation_record.department if designation_record is not None else "")
+                or ""
+            ),
+        }
+
     employee = (
         db.query(HRFormRecord)
         .filter(
             HRFormRecord.form_type == "employees",
-            HRFormRecord.payload["employeeId"].as_string() == employee_code,
+            func.upper(HRFormRecord.payload["employeeId"].as_string()) == normalized_code,
         )
         .first()
     )
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found.")
     return {
+        "employee_code": employee_code.strip(),
         "employee_name": str(employee.payload.get("name", "")),
         "designation": str(employee.payload.get("designation", "")),
         "department": str(employee.payload.get("department", "")),
@@ -369,15 +430,20 @@ def update_hr_form_record(
     body: HRFormRecordUpdate,
     db: Session = Depends(get_db),
 ) -> HRFormRecord:
-    _validate_payload(form_type, body.payload)
-    _validate_employment_designation(form_type, body.payload, db)
     record = db.query(HRFormRecord).filter(
         HRFormRecord.form_type == form_type,
         HRFormRecord.id == record_id,
     ).first()
     if record is None:
         raise HTTPException(status_code=404, detail="HR form record not found.")
-    record.payload = body.payload
+    record_payload = dict(body.payload)
+    if form_type == "on-employment":
+        record_payload["employeeCode"] = record.payload.get("employeeCode", "")
+    _validate_payload(form_type, record_payload)
+    _validate_employment_designation(form_type, record_payload, db)
+    if form_type == "on-employment" and not record_payload.get("employeeCode"):
+        record_payload = _assign_employee_code(db, record_payload)
+    record.payload = record_payload
     db.commit()
     db.refresh(record)
     return record

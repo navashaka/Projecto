@@ -16,7 +16,7 @@ from app.services.gl_cheque_range_service import (
 
 router = APIRouter(
     prefix="/gl-cheque-ranges",
-    tags=["GL Cheque Ranges"],
+    tags=["GL Check Book"],
 )
 
 
@@ -65,7 +65,7 @@ def get_gl_cheque_range(
     if cheque_range is None:
         raise HTTPException(
             status_code=404,
-            detail="GL Cheque Range not found",
+            detail="GL Check Book not found",
         )
 
     return cheque_range
@@ -89,7 +89,7 @@ def update_gl_cheque_range(
     if cheque_range is None:
         raise HTTPException(
             status_code=404,
-            detail="GL Cheque Range not found",
+            detail="GL Check Book not found",
         )
 
     return cheque_range
@@ -110,9 +110,9 @@ def delete_gl_cheque_range(
     if not deleted:
         raise HTTPException(
             status_code=404,
-            detail="GL Cheque Range not found",
+            detail="GL Check Book not found",
         )
 
     return {
-        "message": "GL Cheque Range deleted successfully"
+        "message": "GL Check Book deleted successfully"
     }

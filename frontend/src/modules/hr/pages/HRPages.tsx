@@ -9,7 +9,12 @@ export const AttendancePage = () => (
     module="hr"
     title="Attendance"
     fields={[
-      { name: "employeeCode", label: "Employee code" },
+      {
+        name: "employeeCode",
+        label: "Employee code",
+        required: false,
+        readOnly: true,
+      },
       { name: "employeeName", label: "Employee name" },
       { name: "attendanceDate", label: "Attendance date", type: "date" },
       { name: "company holidays", label: "Company holidays", type: "select", required: false, lookup: "company-holidays" },
@@ -103,71 +108,7 @@ export const PayrollPage = () => (
     module="hr"
     title="Payroll"
     fields={[
-      { name: "employeeCode", label: "Employee code" },
-      { name: "employeeName", label: "Employee name" },
-      { name: "payPeriod", label: "Payroll month", type: "month" },
-      { name: "basic", label: "Basic", type: "number" },
-      {
-        name: "allowance1",
-        label: "Allowance 1",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance2",
-        label: "Allowance 2",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance3",
-        label: "Allowance 3",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance4",
-        label: "Allowance 4",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance5",
-        label: "Allowance 5",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance6",
-        label: "Allowance 6",
-        type: "number",
-        required: false,
-      },
-      { name: "arrears", label: "Arrears", type: "number", required: false },
-      { name: "grossPay", label: "Gross pay", type: "number" },
-      { name: "epf", label: "EPF deduction", type: "number", required: false },
-      {
-        name: "esiInsurance",
-        label: "ESI / insurance deduction",
-        type: "number",
-        required: false,
-      },
-      { name: "tds", label: "TDS", type: "number", required: false },
-      {
-        name: "canteenDeduction",
-        label: "Canteen deduction",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "advanceDeduction",
-        label: "Advance deduction",
-        type: "number",
-        required: false,
-      },
-      { name: "loanEmi", label: "Loan EMI", type: "number", required: false },
-      { name: "totalDeductions", label: "Total deductions", type: "number" },
-      { name: "netPay", label: "Net pay", type: "number" },
+
     ]}
   />
 );
@@ -249,138 +190,6 @@ export const OnEmploymentPage = () => (
         label: "Basic",
         type: "number",
         section: "Break-up of Salary",
-      },
-      {
-        name: "allowance1",
-        label: "Allowance 1",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance2",
-        label: "Allowance 2",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance3",
-        label: "Allowance 3",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance4",
-        label: "Allowance 4",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance5",
-        label: "Allowance 5",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "allowance6",
-        label: "Allowance 6",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "additionalAllowanceName",
-        label: "Additional allowance name",
-        required: false,
-      },
-      {
-        name: "additionalAllowance",
-        label: "Additional allowance amount",
-        type: "number",
-        required: false,
-      },
-      { name: "arrears", label: "Arrears", type: "number", required: false },
-      { name: "gross", label: "Gross", type: "number" },
-      {
-        name: "epf",
-        label: "EPF",
-        type: "number",
-        required: false,
-        section: "Deductions",
-      },
-      {
-        name: "esiInsurance",
-        label: "ESI / Insurance",
-        type: "number",
-        required: false,
-      },
-      { name: "tds", label: "TDS", type: "number", required: false },
-      {
-        name: "canteenDeductions",
-        label: "Canteen deductions",
-        type: "number",
-        required: false,
-      },
-      { name: "advance", label: "Advance", type: "number", required: false },
-      { name: "loanEmi", label: "Loan EMI", type: "number", required: false },
-      {
-        name: "otherDeductionName",
-        label: "Other deduction name",
-        required: false,
-      },
-      {
-        name: "otherDeduction",
-        label: "Other deduction amount",
-        type: "number",
-        required: false,
-      },
-      { name: "totalDeductions", label: "Total deductions", type: "number" },
-      {
-        name: "netSalary",
-        label: "Net salary",
-        type: "number",
-        section: "Net Salary",
-      },
-      {
-        name: "employerEpfShare",
-        label: "EPF - Employer share",
-        type: "number",
-        required: false,
-        section: "Add Employer Contributions",
-      },
-      {
-        name: "employerEsiShare",
-        label: "ESI - Employer share",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "employerInsurance",
-        label: "Insurance - Employer share",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "transportAllowance",
-        label: "Transport allowance",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "canteenAllowance",
-        label: "Canteen allowance",
-        type: "number",
-        required: false,
-      },
-      { name: "bonus", label: "Bonus", type: "number", required: false },
-      {
-        name: "otherContributionName",
-        label: "Other employer contribution name",
-        required: false,
-      },
-      {
-        name: "otherContribution",
-        label: "Other employer contribution amount",
-        type: "number",
-        required: false,
       },
       {
         name: "totalCtc",

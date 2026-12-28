@@ -36,8 +36,8 @@ from app.hr.company_holidays.models import CompanyHoliday
 from app.hr.company_holidays.router import router as company_holidays_router
 from app.hr.designations.models import Designation
 from app.hr.designations.router import router as designations_router
-from app.hr.forms.models import HRFormRecord
-from app.hr.forms.router import FORM_RULES, _validate_payload
+from app.hr.forms.models import EmployeeCodeSequence, HRFormRecord
+from app.hr.forms.router import FORM_RULES, _validate_payload, router as hr_forms_router
 from app.hr.recruitment.models import UserEnquiry
 from app.hr.salary_details.models import SalaryDetails
 from app.hr.salary_details.router import router as salary_details_router
@@ -104,6 +104,10 @@ def create_sqlite_identity_table(engine, model) -> None:
 
 
 def module_form_column_type(name: str):
+    if name == "gstn" or name.endswith("_gstn"):
+        return String()
+    if name == "is_default":
+        return Boolean()
     if name == "id" or name.endswith("_id"):
         return Integer()
     if name in {"number_of_decimals", "default_credit_days", "item_count", "sl_no"}:
@@ -133,6 +137,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             connect_args={"check_same_thread": False},
         )
         HRFormRecord.__table__.create(engine)
+        EmployeeCodeSequence.__table__.create(engine)
         UserEnquiry.__table__.create(engine)
         for model in (
             PurchaseVendor,
@@ -199,6 +204,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             Column("id", Integer, primary_key=True),
             Column("bank_name", String(100), nullable=False),
             Column("account_number", String(50), nullable=False),
+            Column("account_type", String(50), nullable=True),
             Column("account_holder_name", String(100), nullable=True),
             Column("branch", String(100), nullable=True),
             Column("ifsc_code", String(20), nullable=True),
@@ -207,6 +213,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             Column("reconciliation_start_date", String(20), nullable=True),
             Column("enable_e_payments", String(10), nullable=True),
             Column("od_limit_enabled", String(10), nullable=True),
+            Column("default_company_name", String(150), nullable=True),
         )
         bank_accounts.create(engine)
         gl_groups = Table(
@@ -266,6 +273,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
 
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
+        app.include_router(hr_forms_router, prefix="/api/v1")
         app.include_router(module_forms_router, prefix="/api/v1")
         app.include_router(purchases_router, prefix="/api/v1")
         app.include_router(company_holidays_router, prefix="/api/v1")
@@ -312,6 +320,10 @@ def module_forms_client_and_session() -> Iterator[
                         {foreign_key, *child_aliases.values()}
                     )
                     columns_by_table[child_table].add("form_payload")
+
+        columns_by_table["ar_customers"].difference_update(
+            {"ship_to_region", "ship_to_pan"}
+        )
 
         inventory_columns = {
             "inventory_stock_items": {
@@ -423,6 +435,7 @@ def module_forms_client_and_session() -> Iterator[
                 "state_name",
                 "district",
             },
+            "gl_groups": {"is_default"},
             "ar_invoices": {
                 "gst",
                 "grand_total",
@@ -544,7 +557,9 @@ def valid_module_form_payload(module: str, resource: str) -> dict[str, str]:
     config = FORMS[module][resource]
     payload: dict[str, str] = {}
     for key, column_name in config.aliases.items():
-        if column_name == "id" or key in config.lookups:
+        if module == "gl" and resource == "groups" and key == "groupName":
+            value = "Bulk Test GL Group"
+        elif column_name == "id" or key in config.lookups:
             value = "1"
         elif resource == "tax-applicability" and key == "hsnSacType":
             value = "Not Applicable"
@@ -1525,6 +1540,217 @@ def test_quotation_number_is_generated_when_blank_and_editable(
     assert generated_item["totalAmount"] == 236
     assert manual.status_code == 201, manual.text
     assert manual.json()["payload"]["quotationNumber"] == "QT-MANUAL"
+
+
+def test_gl_group_bulk_upload_preserves_parent_relationships(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    upload = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "module-form",
+                    "module": "gl",
+                    "resource": "groups",
+                    "payload": {
+                        "groupName": "Reserves & Surplus",
+                        "parentGroup": "Capital Account",
+                        "groupCode": "",
+                    },
+                },
+                {
+                    "operation": "module-form",
+                    "module": "gl",
+                    "resource": "groups",
+                    "payload": {
+                        "groupName": "Capital Account",
+                        "parentGroup": "",
+                        "groupCode": "",
+                    },
+                },
+            ]
+        },
+    )
+
+    assert upload.status_code == 201, upload.text
+    groups = client.get("/api/v1/module-forms/gl/groups")
+    assert groups.status_code == 200, groups.text
+    by_name = {
+        group["payload"]["groupName"]: group
+        for group in groups.json()
+    }
+    parent = by_name["Capital Account"]
+    subgroup = by_name["Reserves & Surplus"]
+    assert subgroup["payload"]["parentGroup"] == parent["id"]
+    assert parent["payload"]["isDefault"] == "No"
+    assert subgroup["payload"]["isDefault"] == "No"
+
+    updated = client.put(
+        f"/api/v1/module-forms/gl/groups/{subgroup['id']}",
+        json={
+            "payload": {
+                "groupName": "Reserves and Surplus",
+                "parentGroup": str(parent["id"]),
+                "groupCode": "",
+            }
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payload"]["parentGroup"] == parent["id"]
+
+    default_group = next(
+        group for group in groups.json()
+        if group["payload"]["isDefault"] == "Yes"
+    )
+    protected_update = client.put(
+        f"/api/v1/module-forms/gl/groups/{default_group['id']}",
+        json={"payload": {"groupName": "Changed default", "parentGroup": ""}},
+    )
+    protected_delete = client.delete(
+        f"/api/v1/module-forms/gl/groups/{default_group['id']}"
+    )
+    assert protected_update.status_code == 422
+    assert protected_delete.status_code == 409
+
+
+def test_gl_bank_account_type_crud_and_bulk_upload(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    payload = {
+        "accountHolderName": "Bank Type Round Trip",
+        "accountNumber": "BANK-TYPE-001",
+        "accountType": "Bank OCC Account",
+        "bankName": "Test Bank",
+        "branch": "Main",
+        "ifscCode": "TEST000001",
+        "swiftCode": "",
+        "enableChequeIssue": "Yes",
+        "reconciliationStartDate": "2026-12-01",
+        "enableEpayments": "No",
+        "odLimitEnabled": "Yes",
+        "defaultCompanyName": "Projecto Demo",
+    }
+
+    created = client.post(
+        "/api/v1/module-forms/gl/bank-accounts",
+        json={"payload": payload},
+    )
+    assert created.status_code == 201, created.text
+    created_payload = created.json()["payload"]
+    assert created_payload["accountHolderName"] == "Bank Type Round Trip"
+    assert created_payload["accountNumber"] == "BANK-TYPE-001"
+    assert created_payload["accountType"] == "Bank OCC Account"
+    assert created_payload["bankName"] == "Test Bank"
+    assert created_payload["branch"] == "Main"
+    assert created_payload["ifscCode"] == "TEST000001"
+    assert created_payload["swiftCode"] == ""
+    assert created_payload["enableChequeIssue"] == "Yes"
+    assert created_payload["reconciliationStartDate"] == "2026-12-01"
+    assert created_payload["enableEpayments"] == "No"
+    assert created_payload["odLimitEnabled"] == "Yes"
+    assert created_payload["defaultCompanyName"] == "Projecto Demo"
+
+    loaded = client.get(
+        f"/api/v1/module-forms/gl/bank-accounts/{created.json()['id']}"
+    )
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["payload"]["accountType"] == "Bank OCC Account"
+    assert loaded.json()["payload"]["odLimitEnabled"] == "Yes"
+
+    updated = client.put(
+        f"/api/v1/module-forms/gl/bank-accounts/{created.json()['id']}",
+        json={"payload": {**payload, "accountType": "OD Account", "odLimitEnabled": "No"}},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payload"]["accountType"] == "OD Account"
+    assert updated.json()["payload"]["odLimitEnabled"] == "No"
+
+    uploaded = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "module-form",
+                    "module": "gl",
+                    "resource": "bank-accounts",
+                    "payload": {**payload, "accountNumber": "BANK-TYPE-002", "accountType": "CC Account"},
+                }
+            ]
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    bank_accounts = client.get("/api/v1/module-forms/gl/bank-accounts")
+    assert bank_accounts.status_code == 200, bank_accounts.text
+    uploaded_record = next(
+        row for row in bank_accounts.json()
+        if row["payload"]["accountNumber"] == "BANK-TYPE-002"
+    )
+    assert uploaded_record["payload"]["accountType"] == "CC Account"
+    assert uploaded_record["payload"]["odLimitEnabled"] == "Yes"
+    assert uploaded_record["payload"]["accountHolderName"] == "Bank Type Round Trip"
+    assert uploaded_record["payload"]["bankName"] == "Test Bank"
+    assert uploaded_record["payload"]["enableChequeIssue"] == "Yes"
+    assert uploaded_record["payload"]["reconciliationStartDate"] == "2026-12-01"
+
+
+def test_customer_bill_to_and_ship_to_addresses_round_trip(
+    module_forms_client_and_session,
+) -> None:
+    client, _ = module_forms_client_and_session
+    payload = {
+        "customerName": "Address Round Trip",
+        "billToStreetNumber": "10",
+        "billToStreetName": "Market Road",
+        "billToCity": "Pune",
+        "billToState": "Maharashtra",
+        "billToCountry": "India",
+        "billToPin": "411001",
+        "region": "West",
+        "billToPan": "ABCDE1234F",
+        "billToGstin": "27ABCDE1234F1Z5",
+        "shipToAddress": "20 Warehouse Road",
+        "shipToStreetNumber": "20",
+        "shipToStreetName": "Warehouse Road",
+        "shipToCity": "Mumbai",
+        "shipToState": "Maharashtra",
+        "shipToCountry": "India",
+        "shipToPin": "400001",
+        "shipToRegion": "West",
+        "shipToPan": "FGHIJ5678K",
+        "shipToGstin": "27FGHIJ5678K1Z5",
+    }
+
+    created = client.post(
+        "/api/v1/module-forms/ar/customers",
+        json={"payload": payload},
+    )
+
+    assert created.status_code == 201, created.text
+    record_id = created.json()["id"]
+    loaded = client.get(f"/api/v1/module-forms/ar/customers/{record_id}")
+
+    assert loaded.status_code == 200, loaded.text
+    assert {
+        key: loaded.json()["payload"][key]
+        for key in payload
+    } == payload
+
+    updated = client.put(
+        f"/api/v1/module-forms/ar/customers/{record_id}",
+        json={
+            "payload": {
+                **payload,
+                "shipToCity": "Nashik",
+            }
+        },
+    )
+
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payload"]["billToCity"] == "Pune"
+    assert updated.json()["payload"]["shipToCity"] == "Nashik"
 
 
 def test_goods_issue_sale_uses_proforma_items_and_persists_editable_details(
@@ -2611,6 +2837,114 @@ def test_hr_operational_templates_persist_to_their_module_tables(
         assert salary.effective_date.isoformat() == "2026-01-01"
         assert float(salary.epf_deduction) == 500
         assert db.scalar(select(func.count()).select_from(HRFormRecord)) == 0
+
+
+def test_on_employment_generates_codes_and_travelling_lookup_uses_employment(
+    client_and_session,
+) -> None:
+    client, sessions = client_and_session
+    with sessions() as db:
+        designation = Designation(
+            designation_code="EMP-TEST",
+            designation_name="Analyst",
+            department="Finance",
+        )
+        db.add(designation)
+        db.commit()
+        designation_id = designation.id
+
+    def employment_payload(name: str, supplied_code: str = "") -> dict[str, str]:
+        payload: dict[str, str] = {}
+        for field, rule in FORM_RULES["on-employment"].items():
+            if not rule.required:
+                payload[field] = ""
+            elif rule.kind == "number":
+                payload[field] = "1"
+            elif rule.kind == "date":
+                payload[field] = "2026-01-01"
+            elif rule.kind == "email":
+                payload[field] = "employee@example.com"
+            else:
+                payload[field] = "value"
+        payload.update(
+            {
+                "employeeCode": supplied_code,
+                "designation": str(designation_id),
+                "department": "People",
+                "accountName": name,
+            }
+        )
+        return payload
+
+    created = client.post(
+        "/api/v1/hr/forms/on-employment",
+        json={"payload": employment_payload("First Employee")},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["payload"]["employeeCode"] == "EMP000001"
+
+    lookup = client.get("/api/v1/hr/forms/employees/by-code/emp000001")
+    assert lookup.status_code == 200, lookup.text
+    assert lookup.json() == {
+        "employee_code": "EMP000001",
+        "employee_name": "First Employee",
+        "designation": "Analyst",
+        "department": "People",
+    }
+    travel_advance = client.post(
+        "/api/v1/hr/forms/travelling-advance",
+        json={
+            "payload": {
+                "employee_code": lookup.json()["employee_code"],
+                "employee_name": lookup.json()["employee_name"],
+                "designation": lookup.json()["designation"],
+                "department": lookup.json()["department"],
+                "from_date": "2026-12-29",
+                "to_date": "2026-12-30",
+                "place_to_be_visited": "Hyderabad",
+                "purpose_of_visit": "Client meeting",
+                "budget_items": [{"type_of_budget": "Travel", "amount": 100}],
+                "other_expense_type": "",
+                "other_expense_amount": 0,
+                "total_advance": 100,
+                "total_advance_words": "One hundred rupees only",
+            }
+        },
+    )
+    assert travel_advance.status_code == 201, travel_advance.text
+    assert travel_advance.json()["payload"]["employee_code"] == "EMP000001"
+    assert travel_advance.json()["payload"]["designation"] == "Analyst"
+
+    update = client.put(
+        f"/api/v1/hr/forms/on-employment/{created.json()['id']}",
+        json={"payload": employment_payload("First Employee", "EMP999999")},
+    )
+    assert update.status_code == 200, update.text
+    assert update.json()["payload"]["employeeCode"] == "EMP000001"
+
+    imported = client.post(
+        "/api/v1/bulk-upload/",
+        json={
+            "rows": [
+                {
+                    "operation": "hr-form",
+                    "resource": "on-employment",
+                    "payload": employment_payload("Imported Employee", "EMP999998"),
+                }
+            ]
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    with sessions() as db:
+        employee_records = db.scalars(
+            select(HRFormRecord)
+            .where(HRFormRecord.form_type == "on-employment")
+            .order_by(HRFormRecord.id)
+        ).all()
+    assert [record.payload["employeeCode"] for record in employee_records] == [
+        "EMP000001",
+        "EMP000002",
+    ]
 
 
 def test_gl_cost_element_bulk_upload_rolls_back_the_entire_batch(

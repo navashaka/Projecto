@@ -27,6 +27,8 @@ export type ModuleFormRecord = {
 export type ModuleFormLookup = {
   id: number | string
   label: string
+  parentGroupId?: number | string | null
+  isDefault?: boolean | string
   description?: string | null
   gstRate?: number | string | null
   district?: string | null
@@ -208,10 +210,13 @@ const resourceByTitle: Partial<Record<ModuleId, Record<string, string>>> = {
     'Create HSN': 'hsn-masters',
     'Create SAC': 'sac-masters',
     'Bank Accounts': 'bank-accounts',
-    'Cheque Range': 'cheque-ranges',
+    'Check Book': 'cheque-ranges',
     'OD Limit': 'od-limits',
     'Tax Applicability': 'tax-applicability',
     'Bank OCC Account / OD Account / CC Account': 'bank-accounts',
+    'Bank OCC Account': 'bank-accounts',
+    'OD Account': 'bank-accounts',
+    'CC Account': 'bank-accounts',
     'Fixed Assets': 'fixed-assets',
     'Secured Loans': 'secured-loans',
     'Unsecured Loans': 'unsecured-loans',

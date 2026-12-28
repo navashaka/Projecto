@@ -28,7 +28,7 @@ export const CustomerPage = () => (
       { name: 'billToPan', label: 'PAN', uppercase: true },
       { name: 'billToGstin', label: 'GSTIN', uppercase: true },
 
-      { name: 'shipToStreetNumber', label: 'Street Number'},
+      { name: 'shipToStreetNumber', label: 'Street Number', section: 'Ship to Address' },
       { name: 'shipToStreetName', label: 'Street Name' },
       { name: 'shipToCity', label: 'City' },
       { name: 'shipToState', label: 'State',type: 'select' , lookup: 'states'},
@@ -266,20 +266,3 @@ export const QuotationPage = () => (
     ]}
   />
 );
-
-export const TaxInvoicePage = () => (
-  <ModuleDataPage module="ar" title="Tax Invoice" fields={[
-    { name: 'invoiceNumber', label: 'Tax invoice number' },
-    { name: 'customer', label: 'Customer', type: 'select', lookup: 'customers' },
-    { name: 'invoiceDate', label: 'Invoice date', type: 'date' },
-    { name: 'invoiceType', label: 'Invoice type', type: 'select', options: ['Goods', 'Services', 'Export'] },
-    { name: 'serialNumber', label: 'Serial Number', type: 'number' },
-    { name: 'item', label: 'Item' },
-    { name: 'description', label: 'Description' },
-    { name: 'quantity', label: 'Quantity', type: 'number' },
-    { name: 'rate', label: 'Rate', type: 'number' },
-    { name: 'amount', label: 'Amount', type: 'number' },
-    { name: 'taxAmount', label: 'Tax amount', type: 'number' },
-    { name: 'totalDue', label: 'Total due', type: 'number' }
-  ]} />
-)

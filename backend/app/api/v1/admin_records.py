@@ -98,7 +98,7 @@ RESOURCE_MODELS: dict[
         "groups": ("GL Groups", GLGroup),
         "accounts": ("GL Accounts", GLAccount),
         "bank-accounts": ("GL Bank Accounts", GLBankAccount),
-        "cheque-ranges": ("GL Cheque Ranges", GLChequeRange),
+        "cheque-ranges": ("GL Check Book", GLChequeRange),
         "hsn-masters": ("GL HSN Masters", GLHSNMaster),
         "sac-masters": ("GL SAC Masters", GLSACMaster),
         "tax-types": ("GL Tax Types", GLTaxType),

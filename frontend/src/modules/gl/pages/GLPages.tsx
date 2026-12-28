@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react'
 import ModuleDataPage from '../../shared/ModuleDataPage'
 import ModulePageFrame from '../../shared/ModulePageFrame'
-import type { ModulePageField, ModulePageSelection } from '../../types'
+import type {
+  ModuleId,
+  ModulePageField,
+  ModulePageInitialValues,
+  ModulePageSelection,
+} from '../../types'
+import { getProfiles } from '../../profile/api'
 import {
   getCostElements,
   createCostElement,
@@ -51,6 +57,9 @@ const groupVisibility = (values: string[]): NonNullable<ModulePageField['visible
 
 type GLPageNavigationProps = {
   onSelectPage?: (selection: ModulePageSelection) => void
+  initialValues?: ModulePageInitialValues
+  page?: string
+  selectionModule?: ModuleId
 }
 
 export const TaxTypePage = () => (
@@ -65,7 +74,7 @@ export const TaxTypePage = () => (
 export const GroupPage = () => (
   <ModuleDataPage module="gl" title="Group" fields={[
     { name: 'groupName', label: 'Name of Group', required: true },
-    { name: 'parentGroup', label: 'Select Group', type: 'select', lookup: 'groups', required: false },
+    { name: 'parentGroup', label: 'Main Group', type: 'select', lookup: 'groups', required: false },
   ]} />
 )
 
@@ -374,22 +383,157 @@ export const CostElementPage = () => {
   )
 }
 
-export const BankAccountPage = () => (
-  <ModuleDataPage module="gl" title="Bank Accounts" fields={[
-    { name: 'accountHolderName', label: 'Account Holder Name', required: true },
-    { name: 'accountNumber', label: 'Account Number', required: true },
-    { name: 'bankName', label: 'Bank Name', required: true },
-    { name: 'branch', label: 'Branch', required: true },
-    { name: 'ifscCode', label: 'IFS Code', required: true },
-    { name: 'swiftCode', label: 'SWIFT Code' },
-    { name: 'enableChequeIssue', label: 'Enable Cheque Issue', type: 'select', options: ['Yes', 'No'], required: true },
-    { name: 'reconciliationStartDate', label: 'Reconciliation Starts from Date', type: 'date', required: true },
-    { name: 'enableEpayments', label: 'Enable E Payments', type: 'select', options: ['Yes', 'No'], required: true },
-  ]} />
+const bankAccountTypes = ['Bank OCC Account', 'OD Account', 'CC Account']
+const bankAccountTypePages: Record<string, string> = {
+  'Bank OCC Account': 'bank-occ-account',
+  'OD Account': 'od-account',
+  'CC Account': 'cc-account',
+}
+const bankAccountTypeByPage: Record<string, string> = {
+  'bank-occ-account': 'Bank OCC Account',
+  'od-account': 'OD Account',
+  'cc-account': 'CC Account',
+}
+
+type BankAccountFormProps = GLPageNavigationProps & {
+  title: string
+  defaultAccountType?: string
+}
+
+const BankAccountForm = ({
+  onSelectPage,
+  initialValues,
+  title,
+  defaultAccountType,
+  selectionModule,
+}: BankAccountFormProps) => {
+  const [companyName, setCompanyName] = useState('')
+  const [companyNameError, setCompanyNameError] = useState('')
+  const [companyNameLoaded, setCompanyNameLoaded] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void getProfiles()
+      .then((profiles) => {
+        if (!active) return
+        const profile = profiles[0]
+        setCompanyName(
+          String(
+            profile?.nameOfOrganization ??
+              profile?.name_of_organization ??
+              profile?.organization_name ??
+              ''
+          )
+        )
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setCompanyNameError(
+            error instanceof Error
+              ? `Unable to load the company name: ${error.message}`
+              : 'Unable to load the company name.'
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setCompanyNameLoaded(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (!companyNameLoaded) {
+    return <div className="text-muted small" role="status">Loading company name...</div>
+  }
+
+  const asInitialValues = (fields: Record<string, string>): ModulePageInitialValues => ({
+    fields,
+    items: [],
+  })
+
+  return (
+    <>
+      {companyNameError && <div className="alert alert-warning" role="alert">{companyNameError}</div>}
+      <ModuleDataPage
+        module="gl"
+        title={title}
+        initialValues={initialValues}
+        fields={[
+          {
+            name: 'accountHolderName',
+            label: 'Account Holder Name',
+            defaultValue: companyName,
+            required: true,
+          },
+          { name: 'accountNumber', label: 'Account Number', required: true },
+          {
+            name: 'accountType',
+            label: 'Bank Account Type',
+            type: 'select',
+            options: bankAccountTypes,
+            defaultValue: initialValues?.fields.accountType ?? defaultAccountType,
+            required: true,
+          },
+          { name: 'bankName', label: 'Bank Name', required: true },
+          { name: 'branch', label: 'Branch', required: true },
+          {
+            name: 'ifscCode',
+            label: selectionModule === 'bank' ? 'IFSC Code' : 'IFS Code',
+            required: true,
+          },
+          { name: 'swiftCode', label: 'SWIFT Code' },
+          { name: 'enableChequeIssue', label: 'Enable Cheque Issue', type: 'select', options: ['Yes', 'No'], required: true },
+          { name: 'reconciliationStartDate', label: 'Reconciliation Starts from Date', type: 'date', required: true },
+          { name: 'enableEpayments', label: 'Enable E Payments', type: 'select', options: ['Yes', 'No'], required: true },
+          { name: 'odLimitEnabled', label: 'OD Limit Enabled', type: 'select', options: ['Yes', 'No'], required: true },
+        ]}
+        onFieldChange={(fieldName, value, values) => {
+          if (fieldName === 'odLimitEnabled' && value === 'Yes') {
+            onSelectPage?.({
+              module: 'bank',
+              page: 'od-limit',
+              bankAccountPrefill: asInitialValues({
+                ...values,
+                odLimitEnabled: value,
+              }),
+            })
+            return
+          }
+          if (fieldName !== 'accountType') return
+          const page = bankAccountTypePages[value]
+          if (page) {
+            onSelectPage?.({
+              module: 'bank',
+              page,
+              bankAccountPrefill: asInitialValues({ ...values, accountType: value }),
+            })
+          }
+        }}
+        onRecordSaved={(values) => {
+          const page = values.enableChequeIssue === 'Yes'
+            ? 'cheque-range'
+            : values.odLimitEnabled === 'Yes'
+              ? 'od-limit'
+              : undefined
+          if (page) {
+            onSelectPage?.({
+              module: 'bank',
+              page,
+            })
+          }
+        }}
+      />
+    </>
+  )
+}
+
+export const BankAccountPage = (props: GLPageNavigationProps = {}) => (
+  <BankAccountForm title="Bank Accounts" {...props} />
 )
 
 export const ChequeRangePage = () => (
-  <ModuleDataPage module="gl" title=" Cheque Range" fields={[
+  <ModuleDataPage module="gl" title="Check Book" fields={[
     { name: 'chequeImage', label: 'Upload Cheque Image', type: 'file' },
     { name: 'accountNumber', label: 'Select Account Number', type: 'select', lookup: 'bank-accounts', required: true },
     { name: 'fromNumber', label: 'From Number', type: 'number', required: true },
@@ -397,26 +541,19 @@ export const ChequeRangePage = () => (
   ]} />
 )
 
-export const BankODCCAccountPage = () => (
-  <ModuleDataPage module="gl" title="Bank OCC Account / OD Account / CC Account" fields={[
-    { name: 'odLimitEnabled', label: 'OD Limit Enabled', type: 'select', options: ['Yes', 'No'], required: true },
-    { name: 'accountHolderName', label: 'Account Holder Name (Default Company Name)', required: true },
-    { name: 'accountNumber', label: 'Account Number', required: true },
-    { name: 'bankName', label: 'Bank Name', required: true },
-    { name: 'branch', label: 'Branch', required: true },
-    { name: 'ifscCode', label: 'IFS Code', required: true },
-    { name: 'swiftCode', label: 'SWIFT Code' },
-    { name: 'enableChequeIssue', label: 'Enable Cheque Issue', type: 'select', options: ['Yes', 'No'], required: true },
-    { name: 'reconciliationStartDate', label: 'Reconciliation Starts from Date', type: 'date', required: true },
-    { name: 'enableEpayments', label: 'Enable E Payments', type: 'select', options: ['Yes', 'No'], required: true },
-  ]} />
-)
+export const BankODCCAccountPage = ({
+  page = 'bank-occ-account',
+  ...props
+}: GLPageNavigationProps = {}) => {
+  const accountType = bankAccountTypeByPage[page] ?? bankAccountTypes[0]
+  return <BankAccountForm title={accountType} defaultAccountType={accountType} {...props} />
+}
 
 export const ODLimitPage = () => (
   <ModuleDataPage module="gl" title="OD Limit" fields={[
     { name: 'accountNumber', label: 'Select Account Number', type: 'select', lookup: 'bank-accounts', required: true },
-    { name: 'odLimit', label: 'OD Limit', type: 'number', required: true },
-    { name: 'rateOfInterest', label: 'Rate of Interest', type: 'number', required: true },
+    { name: 'odLimit', label: 'OD Limit', type: 'number', step: 'any', required: true },
+    { name: 'rateOfInterest', label: 'Rate of Interest', type: 'number', step: 'any', required: true },
     { name: 'effectiveDate', label: 'Effective Date', type: 'date', required: true },
   ]} />
 )

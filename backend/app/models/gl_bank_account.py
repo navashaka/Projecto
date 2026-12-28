@@ -11,6 +11,7 @@ class GLBankAccount(Base):
 
     account_holder_name = Column(String(150), nullable=False)
     account_number = Column(String(50), nullable=False)
+    account_type = Column(String(50), nullable=True)
     bank_name = Column(String(150), nullable=False)
     branch = Column(String(150), nullable=True)
     ifsc_code = Column(String(20), nullable=True)
@@ -32,6 +33,12 @@ class GLBankAccount(Base):
         nullable=False,
         default=False,
     )
+    od_limit_enabled = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+    )
+    default_company_name = Column(String(150), nullable=True)
 
     created_at = Column(
         DateTime,

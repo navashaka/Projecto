@@ -150,6 +150,29 @@ const viewRecords = async (
     return getGLCostElements()
   }
 
+  if (module === 'gl' && form.id === 'group') {
+    const groups = await getModuleFormRecords('gl', 'groups')
+    const groupNames = new Map(
+      groups.map((group) => [
+        String(group.id),
+        String(group.payload.groupName ?? '')
+      ])
+    )
+    return groups.map((group) => {
+      const parentId = group.payload.parentGroup
+      return {
+        ...group,
+        payload: {
+          ...group.payload,
+          parentGroup:
+            parentId == null || parentId === ''
+              ? ''
+              : groupNames.get(String(parentId)) ?? String(parentId)
+        }
+      }
+    })
+  }
+
   if (module === 'gl' && glTransactionResources[form.id]) {
     return getGLTransactions(glTransactionResources[form.id])
   }
@@ -377,7 +400,7 @@ const validateImportRow = async (
   if (module === 'gl' && form.id === 'cheque-range') {
     if (row.chequeImage?.trim()) {
       throw new Error(
-        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Cheque Range form.'
+        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Check Book form.'
       )
     }
   }
@@ -764,7 +787,7 @@ const prepareRow = async (
   if (module === 'gl' && form.id === 'cheque-range') {
     if (row.chequeImage?.trim()) {
       throw new Error(
-        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Cheque Range form.'
+        'Cheque images cannot be imported from an Excel cell. Leave chequeImage blank and upload it from the Check Book form.'
       )
     }
   }

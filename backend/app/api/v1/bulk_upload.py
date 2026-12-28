@@ -13,8 +13,7 @@ from app.hr.company_holidays.schemas import CompanyHolidayCreate
 from app.hr.designations.models import Designation
 from app.hr.designations.schemas import DesignationCreate
 from app.hr.employee_references import resolve_candidate_reference
-from app.hr.forms.models import HRFormRecord
-from app.hr.forms.router import _validate_payload
+from app.hr.forms.router import _validate_payload, create_hr_form_record_in_session
 from app.hr.recruitment.schemas import UserEnquiryCreate
 from app.hr.recruitment.service import UserEnquiryService
 from app.hr.salary_details.models import SalaryDetails
@@ -149,9 +148,12 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
 
     if row.operation == "hr-form":
         form_type = _required_resource(row)
-        _validate_payload(form_type, row.payload)
-        db.add(HRFormRecord(form_type=form_type, payload=row.payload))
-        db.flush()
+        create_hr_form_record_in_session(
+            db,
+            form_type,
+            row.payload,
+            validate_designation=False,
+        )
         return
 
     if row.operation == "company-holiday":
@@ -304,6 +306,53 @@ def _create_row(db: Session, row: BulkUploadRow) -> None:
     raise HTTPException(status_code=422, detail="Unsupported bulk upload operation.")
 
 
+def _order_gl_group_rows(
+    indexed_rows: list[tuple[int, BulkUploadRow]],
+) -> list[tuple[int, BulkUploadRow]]:
+    if not indexed_rows or not all(
+        row.operation == "module-form"
+        and row.module == "gl"
+        and row.resource == "groups"
+        for _, row in indexed_rows
+    ):
+        return indexed_rows
+
+    row_by_name: dict[str, int] = {}
+    for index, row in indexed_rows:
+        name = str(row.payload.get("groupName") or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key in row_by_name:
+            raise ValueError(f"GL group name '{name}' appears more than once in the upload.")
+        row_by_name[key] = index
+
+    indexed_by_number = dict(indexed_rows)
+    visited: set[int] = set()
+    visiting: set[int] = set()
+    ordered: list[tuple[int, BulkUploadRow]] = []
+
+    def visit(index: int) -> None:
+        if index in visiting:
+            raise ValueError("GL group upload contains a parent hierarchy cycle.")
+        if index in visited:
+            return
+        visiting.add(index)
+        row = indexed_by_number[index]
+        parent_name = str(row.payload.get("parentGroup") or "").strip()
+        if parent_name and not parent_name.isdigit():
+            parent_index = row_by_name.get(parent_name.lower())
+            if parent_index is not None:
+                visit(parent_index)
+        visiting.remove(index)
+        visited.add(index)
+        ordered.append((index, row))
+
+    for index, _ in indexed_rows:
+        visit(index)
+    return ordered
+
+
 @router.post(
     "/",
     response_model=BulkUploadResponse,
@@ -313,9 +362,18 @@ def create_bulk_upload(
     request: BulkUploadRequest,
     db: Session = Depends(get_db),
 ) -> BulkUploadResponse:
+    indexed_rows = list(enumerate(request.rows, start=2))
+    try:
+        indexed_rows = _order_gl_group_rows(indexed_rows)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error),
+        ) from error
+
     try:
         with db.begin():
-            for index, row in enumerate(request.rows, start=2):
+            for index, row in indexed_rows:
                 try:
                     _create_row(db, row)
                 except HTTPException as error:

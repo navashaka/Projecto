@@ -272,6 +272,8 @@ FORMS: dict[str, dict[str, FormConfig]] = {
                 "shipToState": "ship_to_state",
                 "shipToCountry": "ship_to_country",
                 "shipToPin": "ship_to_pin",
+                "shipToRegion": "ship_to_region",
+                "shipToPan": "ship_to_pan",
                 "shipToGstin": "ship_to_gstn",
                 "contactPerson": "contact_person_name",
                 "msmestatus": "msme_status",
@@ -532,8 +534,11 @@ FORMS: dict[str, dict[str, FormConfig]] = {
             table="gl_bank_accounts",
             aliases={
                 "accountNumber": "account_number",
+                "accountType": "account_type",
                 "ifscCode": "ifsc_code",
                 "enableEpayments": "enable_e_payments",
+                "odLimitEnabled": "od_limit_enabled",
+                "defaultCompanyName": "default_company_name",
             },
             lookup_table="gl_bank_accounts",
             lookup_name="account_number",
@@ -720,6 +725,61 @@ def _config(module: str, resource: str) -> FormConfig:
     if config is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Form resource not found")
     return config
+
+
+def _is_default_group(value: Any) -> bool:
+    return value is True or str(value).strip().lower() in {"yes", "true", "1"}
+
+
+def _prepare_gl_group_values(
+    db: Session,
+    table: Table,
+    values: dict[str, Any],
+    *,
+    record_id: int | None = None,
+    existing: dict[str, Any] | None = None,
+) -> None:
+    if existing and _is_default_group(existing.get("is_default")):
+        raise ValueError("Default GL groups cannot be changed")
+
+    name_value = values.get("name", existing.get("name") if existing else "")
+    name = str(name_value or "").strip()
+    if not name:
+        raise ValueError("Group name is required")
+    values["name"] = name
+
+    duplicate_query = select(table.c.id).where(
+        func.lower(table.c.name) == name.lower()
+    )
+    if record_id is not None:
+        duplicate_query = duplicate_query.where(table.c.id != record_id)
+    if db.execute(duplicate_query.limit(1)).scalar_one_or_none() is not None:
+        raise ValueError("A GL group with this name already exists")
+
+    parent_id = values.get(
+        "parent_group_id",
+        existing.get("parent_group_id") if existing else None,
+    )
+    seen: set[int] = set()
+    while parent_id is not None:
+        parent_id = int(parent_id)
+        if parent_id == record_id or parent_id in seen:
+            raise ValueError("A GL group cannot be its own parent or create a hierarchy cycle")
+        seen.add(parent_id)
+        parent_row = db.execute(
+            select(table.c.id, table.c.parent_group_id).where(table.c.id == parent_id)
+        ).one_or_none()
+        if parent_row is None:
+            raise ValueError("The selected parent GL group does not exist")
+        parent_id = parent_row.parent_group_id
+
+    supplemental = values.get("form_payload")
+    if isinstance(supplemental, dict):
+        supplemental.pop("isDefault", None)
+    if "is_default" in table.c:
+        values["is_default"] = (
+            existing.get("is_default", False) if existing else False
+        )
 
 
 def _parse_value(value: Any, column) -> Any:
@@ -1984,22 +2044,36 @@ def list_form_lookups(
     table_name, id_column, label_column = lookup
     table = _table(table_name, db.get_bind())
 
-    query = select(
-        table.c[id_column],
-        table.c[label_column],
-    )
+    lookup_columns = [table.c[id_column], table.c[label_column]]
+    if resource == "groups":
+        lookup_columns.extend(
+            table.c[column_name]
+            for column_name in ("parent_group_id", "is_default")
+            if column_name in table.c
+        )
+    query = select(*lookup_columns)
     if resource == "goods-issue-sales":
         query = query.where(table.c[label_column].is_not(None))
 
-    return _run_db(lambda: [
-        {
-            "id": row[id_column],
-            "label": row[label_column],
-        }
-        for row in db.execute(
+    def read_lookups():
+        rows = db.execute(
             query.order_by(table.c[label_column]).limit(1000)
         ).mappings()
-    ])
+        results = []
+        for row in rows:
+            option = {
+                "id": row[id_column],
+                "label": row[label_column],
+            }
+            if resource == "groups":
+                if "parent_group_id" in row:
+                    option["parentGroupId"] = row["parent_group_id"]
+                if "is_default" in row:
+                    option["isDefault"] = row["is_default"]
+            results.append(option)
+        return results
+
+    return _run_db(read_lookups)
 
     if resource == "hsn-sac-masters":
         if module != "inventory":
@@ -2288,6 +2362,8 @@ def create_form_record_in_session(
     config = _config(module, resource)
     table = _table(config.table, db.get_bind())
     values, _ = _db_values(payload, config, table, db)
+    if module == "gl" and resource == "groups":
+        _prepare_gl_group_values(db, table, values)
     if resource == "goods-issue-sales":
         values.setdefault("goods_issue_datetime", datetime.now())
     if resource == "delivery-challans-outward":
@@ -2395,6 +2471,14 @@ def update_form_record(
                 raise ValueError("The selected GL account cannot be changed while editing this record")
         values, _ = _db_values(request.payload, config, table, db, clear_empty=True)
         values.pop("id", None)
+        if module == "gl" and resource == "groups":
+            _prepare_gl_group_values(
+                db,
+                table,
+                values,
+                record_id=record_id,
+                existing=dict(existing),
+            )
         if resource == "delivery-challans-outward":
             values["delivery_challan_date"] = existing["delivery_challan_date"]
         elif resource == "delivery-challans-inward":
@@ -2441,6 +2525,30 @@ def delete_form_record(module: str, resource: str, record_id: int, db: Session =
                 status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
                 detail="This record belongs to a GL account; update the account instead of deleting it.",
             )
+        if module == "gl" and resource == "groups":
+            existing = db.execute(
+                select(table).where(table.c.id == record_id)
+            ).mappings().one_or_none()
+            if existing is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Form record not found",
+                )
+            if _is_default_group(existing.get("is_default")):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Default GL groups cannot be deleted",
+                )
+            child_exists = db.execute(
+                select(table.c.id)
+                .where(table.c.parent_group_id == record_id)
+                .limit(1)
+            ).scalar_one_or_none()
+            if child_exists is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A GL group with subgroups cannot be deleted",
+                )
         result = db.execute(delete(table).where(table.c.id == record_id))
         if result.rowcount == 0:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Form record not found")

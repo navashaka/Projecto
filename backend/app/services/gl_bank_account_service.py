@@ -18,6 +18,7 @@ def create_bank_account(
     bank_account = GLBankAccount(
         account_holder_name=data.account_holder_name,
         account_number=data.account_number,
+        account_type=data.account_type,
         bank_name=data.bank_name,
         branch=data.branch,
         ifsc_code=data.ifsc_code,
@@ -25,6 +26,8 @@ def create_bank_account(
         enable_cheque_issue=data.enable_cheque_issue,
         reconciliation_start_date=data.reconciliation_start_date,
         enable_e_payments=data.enable_e_payments,
+        od_limit_enabled=data.od_limit_enabled,
+        default_company_name=data.default_company_name,
     )
 
     return create_gl_bank_account(db, bank_account)
@@ -61,6 +64,7 @@ def update_bank_account(
 
     bank_account.account_holder_name = data.account_holder_name
     bank_account.account_number = data.account_number
+    bank_account.account_type = data.account_type
     bank_account.bank_name = data.bank_name
     bank_account.branch = data.branch
     bank_account.ifsc_code = data.ifsc_code
@@ -70,6 +74,8 @@ def update_bank_account(
         data.reconciliation_start_date
     )
     bank_account.enable_e_payments = data.enable_e_payments
+    bank_account.od_limit_enabled = data.od_limit_enabled
+    bank_account.default_company_name = data.default_company_name
 
     return update_gl_bank_account(
         db,

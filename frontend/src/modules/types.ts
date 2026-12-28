@@ -9,6 +9,7 @@ export type ModulePageSelection = {
   module: ModuleId
   page: string
   purchaseOrderPrefill?: ModulePageInitialValues
+  bankAccountPrefill?: ModulePageInitialValues
 }
 
 export type ModulePageField = {
@@ -27,6 +28,7 @@ export type ModulePageField = {
   readOnly?: boolean
   copyOnHover?: boolean
   defaultValue?: string
+  step?: number | 'any'
   hidden?: boolean
   image?: boolean
   afterItems?: boolean

@@ -3,14 +3,12 @@ import {
   CustomerPage,
   InvoicePage,
   ProformaInvoicePage,
-  QuotationPage,
-  TaxInvoicePage
+  QuotationPage
 } from './ARPages'
 
 export const arPages: Record<string, ComponentType> = {
   customer: CustomerPage,
   invoice: InvoicePage,
   'proforma-invoice': ProformaInvoicePage,
-  quotation: QuotationPage,
-  'tax-invoice': TaxInvoicePage
+  quotation: QuotationPage
 }

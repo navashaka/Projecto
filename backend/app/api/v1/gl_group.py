@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.schemas.gl_group import GLGroupCreate, GLGroupResponse
 from app.services.gl_group_service import (
+    GLGroupConflictError,
+    GLGroupValidationError,
     create_group,
     get_all_groups,
     get_group,
@@ -34,7 +36,12 @@ def create_gl_group(
     data: GLGroupCreate,
     db: Session = Depends(get_db),
 ):
-    return create_group(db, data)
+    try:
+        return create_group(db, data)
+    except GLGroupConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except GLGroupValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get(
@@ -75,7 +82,12 @@ def update_gl_group(
     data: GLGroupCreate,
     db: Session = Depends(get_db),
 ):
-    group = update_group(db, group_id, data)
+    try:
+        group = update_group(db, group_id, data)
+    except GLGroupConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except GLGroupValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
     if group is None:
         raise HTTPException(
@@ -93,7 +105,10 @@ def delete_gl_group(
     group_id: int,
     db: Session = Depends(get_db),
 ):
-    deleted = delete_group(db, group_id)
+    try:
+        deleted = delete_group(db, group_id)
+    except GLGroupConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
     if not deleted:
         raise HTTPException(
