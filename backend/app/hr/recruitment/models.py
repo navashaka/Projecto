@@ -17,7 +17,7 @@ from app.core.database import Base
 
 
 class UserEnquiry(Base):
-    __tablename__ = "hr_user_enquiries"
+    __tablename__ = "hr_candidate_enquiry"
 
     id = Column(Integer, primary_key=True, index=True)
     candidate_name = Column(String(200), nullable=False)
@@ -31,13 +31,13 @@ class UserEnquiry(Base):
     aadhaar = Column(String(30), nullable=True)
     passport_no = Column(String(60), nullable=True)
     personal_email = Column(String(150), nullable=True)
-    emergency_phone_1 = Column(String(30), nullable=True)
-    emergency_phone_2 = Column(String(30), nullable=True)
+    emergency_phone_1 = Column("emergency_phone", String(30), nullable=True)
+    emergency_phone_2 = Column("emergency_phone2", String(30), nullable=True)
     mother_tongue = Column(String(50), nullable=True)
-    other_languages_known = Column(String(200), nullable=True)
+    other_languages_known = Column("other_languages", String(200), nullable=True)
     religion = Column(String(80), nullable=True)
     nationality = Column(String(80), nullable=True)
-    street_number = Column(String(50), nullable=True)
+    street_number = Column("street_no", String(50), nullable=True)
     street_name = Column(String(200), nullable=True)
     city = Column(String(100), nullable=True)
     state = Column(String(100), nullable=True)
@@ -52,14 +52,14 @@ class UserEnquiry(Base):
 
     employment_type = Column(String(50), nullable=True)
     current_employer = Column(String(200), nullable=True)
-    current_position = Column(String(200), nullable=True)
+    current_position = Column("position", String(200), nullable=True)
     department = Column(String(200), nullable=True)
     current_working_from = Column(Date, nullable=True)
     working_period = Column(String(150), nullable=True)
-    role_responsibilities = Column(Text, nullable=True)
+    role_responsibilities = Column("role_responsibilities_achievements", Text, nullable=True)
     current_ctc = Column(String(50), nullable=True)
     current_take_home = Column(String(50), nullable=True)
-    employer_documents = Column(String(255), nullable=True)
+    employer_documents = Column("employment_documents", String(255), nullable=True)
 
     previous_employer_name = Column(String(200), nullable=True)
     previous_employer_position = Column(String(200), nullable=True)
@@ -89,7 +89,7 @@ class PreviousEmployment(Base):
     id = Column(BigInteger, primary_key=True, index=True)
     user_enquiry_id = Column(
         BigInteger,
-        ForeignKey("hr_user_enquiries.id", ondelete="CASCADE"),
+        ForeignKey("hr_candidate_enquiry.id", ondelete="CASCADE"),
         nullable=False,
     )
     employer = Column(String(200), nullable=True)

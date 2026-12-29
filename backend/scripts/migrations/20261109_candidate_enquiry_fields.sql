@@ -1,4 +1,4 @@
-ALTER TABLE hr_user_enquiries
+ALTER TABLE hr_candidate_enquiry
     ADD COLUMN IF NOT EXISTS street_number VARCHAR(50),
     ADD COLUMN IF NOT EXISTS street_name VARCHAR(200),
     ADD COLUMN IF NOT EXISTS city VARCHAR(100),

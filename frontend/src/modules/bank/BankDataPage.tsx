@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { RefreshCw } from 'lucide-react'
 import ModulePageFrame from '../shared/ModulePageFrame'
+import { getModuleFormRecords } from '../moduleFormsApi'
 import type { ModulePageField } from '../types'
 import {
   createBankRecord,
@@ -120,6 +122,13 @@ const bankPassbookOptions = (records: BankRecord[]) => {
   })
 }
 
+const getGLBankAccounts = async (): Promise<BankRecord[]> =>
+  (await getModuleFormRecords('gl', 'bank-accounts')).map((record) => ({
+    id: record.id,
+    bank_name: record.payload.bankName ?? record.payload.bank_name ?? '',
+    account_number: record.payload.accountNumber ?? record.payload.account_number ?? ''
+  }))
+
 const BankDataPage = ({
   resource,
   title,
@@ -137,6 +146,10 @@ const BankDataPage = ({
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [isLoadingSamples, setIsLoadingSamples] = useState(false)
+  const [bankAccounts, setBankAccounts] = useState<BankRecord[]>([])
+  const [selectedBank, setSelectedBank] = useState('')
+  const [selectedAccount, setSelectedAccount] = useState('')
+  const [isRefreshingMasters, setIsRefreshingMasters] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
 
   const isBankNameSelect = resource === 'books' || resource === 'reconciliations'
@@ -206,9 +219,13 @@ const BankDataPage = ({
           needsPassbooks ? getBankRecords('passbooks') : Promise.resolve([]),
           lineResource ? getBankRecords(lineResource) : Promise.resolve([])
         ])
+        const masterAccounts = resource === 'passbooks'
+          ? await getGLBankAccounts()
+          : []
         if (cancelled) return
 
         setPassbooks(passbookRecords)
+        setBankAccounts(masterAccounts)
         setRecords(bankRecords.map((record, index) => {
           const item = itemRecords.find(
             (line) => Number(line[itemParentField(resource)!]) === Number(record.id)
@@ -231,10 +248,16 @@ const BankDataPage = ({
     void loadRecords()
 
     const refreshPassbookOptions = () => {
-      if (!needsPassbookSelect) return
-      void getBankRecords('passbooks')
-        .then((passbookRecords) => {
-          if (!cancelled) setPassbooks(passbookRecords)
+      if (resource !== 'passbooks' && !needsPassbookSelect) return
+      void Promise.all([
+        getBankRecords('passbooks'),
+        resource === 'passbooks' ? getGLBankAccounts() : Promise.resolve([])
+      ])
+        .then(([passbookRecords, masterAccounts]) => {
+          if (!cancelled) {
+            setPassbooks(passbookRecords)
+            setBankAccounts(masterAccounts)
+          }
         })
         .catch((loadError: unknown) => {
           if (!cancelled) {
@@ -525,10 +548,110 @@ const BankDataPage = ({
     }
   }
 
+  const refreshBankMasters = async () => {
+    if (resource !== 'passbooks') return
+    setIsRefreshingMasters(true)
+    setError('')
+    try {
+      const [latestPassbooks, latestAccounts] = await Promise.all([
+        getBankRecords('passbooks'),
+        getGLBankAccounts()
+      ])
+      setPassbooks(latestPassbooks)
+      setBankAccounts(latestAccounts)
+      setSelectedAccount('')
+    } catch (refreshError) {
+      setError(
+        refreshError instanceof Error
+          ? `Unable to refresh bank data: ${refreshError.message}`
+          : 'Unable to refresh bank data.'
+      )
+    } finally {
+      setIsRefreshingMasters(false)
+    }
+  }
+
+  const masterBankNames = Array.from(new Set([
+    ...bankAccounts
+      .map((account) => String(account.bank_name ?? '').trim())
+      .filter(Boolean),
+    ...passbooks
+      .map((passbook) => getBankName(passbook).trim())
+      .filter(Boolean)
+  ])).sort((left, right) => left.localeCompare(right))
+
+  const masterAccounts = selectedBank
+    ? bankAccounts.filter(
+        (account) => String(account.bank_name ?? '').trim() === selectedBank
+      )
+    : []
+  const displayedPassbookRecords = resource === 'passbooks' && selectedBank
+    ? records.filter(
+        (record) => getBankName(record.raw).trim() === selectedBank
+      )
+    : records
+
   const formContent = (
     <>
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       {success && <div className="alert alert-success" role="status">{success}</div>}
+
+      {resource === 'passbooks' && (
+        <div className="row g-3 align-items-end mb-3">
+          <div className="col-md-5">
+            <label className="form-label" htmlFor="passbook-select-bank">Select Bank</label>
+            <select
+              className="form-select"
+              id="passbook-select-bank"
+              value={selectedBank}
+              onChange={(event) => {
+                setSelectedBank(event.target.value)
+                setSelectedAccount('')
+              }}
+            >
+              <option value="">Select Bank</option>
+              {masterBankNames.map((bankName) => (
+                <option key={bankName} value={bankName}>{bankName}</option>
+              ))}
+            </select>
+          </div>
+          <div className="col-md-5">
+            <label className="form-label" htmlFor="passbook-select-account">Select Account</label>
+            <select
+              className="form-select"
+              id="passbook-select-account"
+              value={selectedAccount}
+              disabled={!selectedBank}
+              onChange={(event) => setSelectedAccount(event.target.value)}
+            >
+              <option value="">Select Account</option>
+              {masterAccounts.map((account) => {
+                const accountNumber = String(account.account_number ?? '')
+                return (
+                  <option key={String(account.id)} value={accountNumber}>
+                    {accountNumber}
+                  </option>
+                )
+              })}
+            </select>
+          </div>
+          <div className="col-md-2 d-flex align-items-end">
+            <button
+              type="button"
+              className="btn btn-outline-secondary"
+              aria-label="Refresh bank and account data"
+              title="Refresh bank and account data"
+              disabled={isRefreshingMasters}
+              onClick={() => void refreshBankMasters()}
+            >
+              <RefreshCw
+                size={18}
+                className={isRefreshingMasters ? 'spin' : undefined}
+              />
+            </button>
+          </div>
+        </div>
+      )}
 
       {resource === 'passbooks' && (
         <div className="mb-3">
@@ -666,13 +789,17 @@ const BankDataPage = ({
               </tr>
             </thead>
             <tbody>
-              {records.length === 0 ? (
+              {displayedPassbookRecords.length === 0 ? (
                 <tr>
                   <td className="text-center text-muted py-4" colSpan={9}>
-                    {isLoading ? 'Loading bank transactions…' : 'No bank transactions. Load sample entries or add a passbook entry above.'}
+                    {isLoading
+                      ? 'Loading bank transactions…'
+                      : selectedBank
+                        ? 'No bank transactions found for the selected bank.'
+                        : 'No bank transactions. Load sample entries or add a passbook entry above.'}
                   </td>
                 </tr>
-              ) : records.map((record) => {
+              ) : displayedPassbookRecords.map((record) => {
                 const debit = Number(record.raw.debit_amount ?? 0)
                 const credit = Number(record.raw.credit_amount ?? 0)
                 return (

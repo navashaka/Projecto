@@ -167,12 +167,6 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
         ):
             create_sqlite_identity_table(engine, model)
         CostElement.__table__.create(engine)
-        candidate_enquiries = Table(
-            "hr_candidate_enquiry",
-            MetaData(),
-            Column("id", Integer, primary_key=True),
-            Column("candidate_name", String(200), nullable=False),
-        )
         on_employment = Table(
             "hr_on_employment",
             MetaData(),
@@ -180,7 +174,6 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
             Column("employee_refno_id", Integer, nullable=False),
             Column("employee_code", String(50), nullable=False),
         )
-        candidate_enquiries.create(engine)
         on_employment.create(engine)
         production_tables = [
             Production.__table__,

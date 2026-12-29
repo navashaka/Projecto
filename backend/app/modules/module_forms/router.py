@@ -1279,6 +1279,32 @@ def _db_values(
                 elif column.server_default is None and column.default is None:
                     raise ValueError(f"{key} is required")
             continue
+        if (
+            config.table == "inventory_gate_entries"
+            and key == "vendorName"
+        ):
+            vendor_name = str(value).strip()
+            vendor_table = _table("purchase_vendor_creation", db.get_bind())
+            vendor_match = None
+            if vendor_name.isdigit():
+                vendor_match = db.execute(
+                    select(vendor_table.c.id, vendor_table.c.vendor_name)
+                    .where(vendor_table.c.id == int(vendor_name))
+                    .limit(1)
+                ).one_or_none()
+            if vendor_match is None:
+                vendor_match = db.execute(
+                    select(vendor_table.c.id, vendor_table.c.vendor_name)
+                    .where(vendor_table.c.vendor_name == vendor_name)
+                    .limit(1)
+                ).one_or_none()
+            if vendor_match is not None:
+                values["vendor_id"] = int(vendor_match[0])
+                values["vendor_name"] = str(vendor_match[1])
+            else:
+                values["vendor_id"] = None
+                values["vendor_name"] = vendor_name
+            continue
         if key in config.lookups:
             lookup_table_name, lookup_column = config.lookups[key]
             lookup_table = _table(lookup_table_name, db.get_bind())

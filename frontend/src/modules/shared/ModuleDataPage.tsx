@@ -999,7 +999,7 @@ export const ModuleDataPage = ({
   .filter((lookup) => !['states', 'pincodes'].includes(lookup))
   .map(async (lookup) => [lookup, await getModuleFormLookups(module, lookup)] as const)
             ),
-            isDeliveryChallanOutward || isDeliveryChallanInward
+            isGateEntryPage || isMRNPage || isDeliveryChallanOutward || isDeliveryChallanInward
               ? getModuleFormRecords('inventory', 'gate-entries')
               : Promise.resolve([])
           ])
@@ -1016,7 +1016,7 @@ export const ModuleDataPage = ({
               )
             setLookupOptions({
               ...Object.fromEntries(lookups),
-              ...(isDeliveryChallanOutward || isDeliveryChallanInward
+              ...(isGateEntryPage || isMRNPage || isDeliveryChallanOutward || isDeliveryChallanInward
                 ? {
                     'field:vendorInvoiceNumber': gateOptions('vendorInvoiceNumber'),
                     'field:transporterName': gateOptions('transporterName'),
@@ -2544,7 +2544,11 @@ const getInputForRow = (rowId: string, fieldName: string) =>
         </label>
 
         {field.type === 'select' &&
-        field.lookup === 'pincodes' ? (
+        (field.lookup === 'pincodes' ||
+          (module === 'inventory' &&
+            (field.name === 'vendorName' ||
+              field.name === 'transporterName' ||
+              field.name === 'vehicleNumber'))) ? (
           <>
             <input
               className={isQuotationComparison ? 'form-control form-control-sm' : 'form-control'}
@@ -2553,12 +2557,50 @@ const getInputForRow = (rowId: string, fieldName: string) =>
               list={`${inputId}-options`}
               required={field.required ?? !isCandidateEnquiry}
               readOnly={field.readOnly}
-              defaultValue={initialValue || field.defaultValue}
+              defaultValue={
+                module === 'inventory' && field.name === 'vendorName'
+                  ? (lookupOptions.vendors?.find(
+                      (option) => String(option.id) === String(initialValue)
+                    )?.label ?? initialValue)
+                  : (initialValue || field.defaultValue)
+              }
+              onChange={
+                module === 'inventory' && field.name === 'vendorName'
+                  ? async (event) => {
+                      const value = event.currentTarget.value
+                      const option = lookupOptions.vendors?.find(
+                        (candidate) =>
+                          candidate.label === value ||
+                          String(candidate.id) === value
+                      )
+                      if (option) await fillGateVendor(String(option.id))
+                    }
+                  : module === 'inventory' &&
+                    (field.name === 'transporterName' ||
+                      field.name === 'vehicleNumber')
+                    ? async (event) => {
+                        const value = event.currentTarget.value
+                        if (value) {
+                          await fillDeliveryTransport(
+                            value,
+                            field.name as 'transporterName' | 'vehicleNumber'
+                          )
+                        }
+                      }
+                    : undefined
+              }
             />
             <datalist id={`${inputId}-options`}>
-              {(lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup])?.map(
+              {(lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup ?? ''])?.map(
                 (option) => (
-                  <option key={option.id} value={option.id}>
+                  <option
+                    key={option.id}
+                    value={
+                      module === 'inventory' && field.name === 'vendorName'
+                        ? option.label
+                        : option.id
+                    }
+                  >
                     {option.label}
                   </option>
                 )
@@ -5053,6 +5095,56 @@ if (module === 'gl' && moduleFormResource === 'tax-applicability') {
                                 {option.label}
                               </option>
                             ))}
+                        </datalist>
+                      </>
+                    ) : module === 'inventory' &&
+                      (field.name === 'vendorName' ||
+                        field.name === 'transporterName' ||
+                        field.name === 'vehicleNumber') ? (
+                      <>
+                        <input
+                          className="form-control"
+                          id={`${fieldIdPrefix}-${field.name}-${index}`}
+                          name={field.name}
+                          list={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                          required={field.required ?? !isCandidateEnquiry}
+                          readOnly={field.readOnly}
+                          defaultValue={
+                            field.name === 'vendorName'
+                              ? (lookupOptions.vendors?.find(
+                                  (option) =>
+                                    String(option.id) ===
+                                    String(initialValues?.fields[field.name] ?? '')
+                                )?.label ??
+                                initialValues?.fields[field.name] ??
+                                '')
+                              : (initialValues?.fields[field.name] ??
+                                field.defaultValue ??
+                                '')
+                          }
+                          onChange={async (event) => {
+                            const value = event.currentTarget.value
+                            if (field.name === 'vendorName' && isGateEntryPage) {
+                              const vendor = lookupOptions.vendors?.find(
+                                (option) =>
+                                  option.label === value ||
+                                  String(option.id) === value
+                              )
+                              if (vendor) await fillGateVendor(String(vendor.id))
+                            }
+                          }}
+                        />
+                        <datalist
+                          id={`${fieldIdPrefix}-${field.name}-${index}-options`}
+                        >
+                          {(field.name === 'vendorName'
+                            ? lookupOptions.vendors
+                            : lookupOptions[`field:${field.name}`] ??
+                              lookupOptions[field.lookup ?? ''])?.map((option) => (
+                            <option key={option.id} value={option.label}>
+                              {option.label}
+                            </option>
+                          ))}
                         </datalist>
                       </>
                     ) : field.type === 'select' ? (
