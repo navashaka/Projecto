@@ -1,0 +1,3701 @@
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { createWorker } from 'tesseract.js'
+import {
+  createHRFormRecord,
+  getHREmployeeByCode,
+  getHRFormRecords,
+  updateHRFormRecord,
+  uploadUserEnquiryFile,
+  getUserEnquiries,
+  submitUserEnquiry,
+  updateUserEnquiry,
+  type HRFormRecord,
+  type UserEnquiryRecord
+} from '../../actions/dbActions'
+import {
+  createPurchaseRecord,
+  deletePurchaseRecord,
+  extractQuotationDocument,
+  getPurchaseRecords,
+  updatePurchaseRecord,
+  type PurchaseFormRecord,
+  type PurchaseFormType
+} from '../purchase/api'
+import {
+  createModuleFormRecord,
+  deleteModuleFormRecord,
+  getModuleFormLookups,
+  getModuleFormRecords,
+  getModuleFormRecord,
+  getModuleFormResource,
+  updateModuleFormRecord,
+  uploadModuleFormFile,
+  createDesignation,
+  getDesignations,
+  createCompanyHoliday,
+  getCompanyHolidays,
+  updateCompanyHoliday,
+  createSalaryDetails,
+  getSalaryDetails,
+  updateSalaryDetails,
+  type CompanyHolidayRecord,
+  type DesignationRecord,
+  type ModuleFormLookup,
+  type ModuleFormRecord,
+  type SalaryDetailsRecord
+} from '../moduleFormsApi'
+import ModulePageFrame from './ModulePageFrame'
+import { getProfiles } from '../profile/api'
+import type { ModuleId, ModulePageField } from '../types'
+
+type ModuleDataPageProps = {
+  module: ModuleId
+  title: string
+  fields: ModulePageField[]
+  itemFields?: ModulePageField[]
+  secondaryItemFields?: ModulePageField[]
+  itemSectionTitle?: string
+  itemAddLabel?: string
+  secondaryItemSectionTitle?: string
+  secondaryItemAddLabel?: string
+  onSave?: (values: Record<string, string>) => Promise<unknown>
+  embedded?: boolean
+  onFieldChange?: (fieldName: string, value: string) => void
+}
+type PageRecord = {
+  id: string
+  values: Record<string, string>
+  data?: Record<string, unknown>
+}
+
+type BudgetRow = {
+  type: string
+  amount: string
+}
+
+type DynamicRow = {
+  id: string
+  quantity?: string
+  rate?: string
+  gstrate?: string
+  value?: string
+  tax?: string
+  totalAmount?: string
+  description?: string
+  hsn?: string
+  uom?: string
+}
+
+type HealthInsuranceMember = {
+  id: string
+  documentName: string
+}
+const isFieldVisible = (
+  field: ModulePageField,
+  values: Record<string, string>,
+  fields: ModulePageField[],
+  lookupOptions: Record<string, ModuleFormLookup[]>
+) =>
+  !field.visibleWhen ||
+  field.visibleWhen.every((condition) => {
+    let value = values[condition.field] ?? ''
+    if (condition.lookupLabel) {
+      const lookup = fields.find((candidate) => candidate.name === condition.field)?.lookup
+      const option = lookup
+        ? lookupOptions[lookup]?.find((item) => String(item.id) === value)
+        : undefined
+      value = option?.label ?? value
+    }
+    return condition.values.includes('*')
+      ? Boolean(value)
+      : condition.values.includes(value)
+  })
+
+const normalizeConditionalValues = (
+  fields: ModulePageField[],
+  values: Record<string, string>,
+  lookupOptions: Record<string, ModuleFormLookup[]>
+) => {
+  const normalized = { ...values }
+  fields.forEach((field) => {
+    if (!isFieldVisible(field, normalized, fields, lookupOptions)) normalized[field.name] = ''
+  })
+  return normalized
+}
+
+type GeoKind = 'country' | 'state' | 'pin'
+const geoKind = (field: ModulePageField): GeoKind | null => {
+  if (field.lookup === 'countries') return 'country'
+  if (field.lookup === 'states') return 'state'
+  if (field.lookup === 'pincodes') return 'pin'
+  const name = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (name.endsWith('country')) return 'country'
+  if (name.endsWith('state')) return 'state'
+  if (/(pin|pincode|postalcode|zipcode|zip)$/.test(name)) return 'pin'
+  return null
+}
+const geoPrefix = (field: ModulePageField): string => {
+  const name = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return name.replace(/(country|state|pincode|postalcode|zipcode|zip|pin)$/, '')
+}
+
+const numberToWords = (value: number): string => {
+  if (!Number.isFinite(value) || value <= 0) return 'Zero Rupees Only'
+
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven',
+    'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen',
+    'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'
+  ]
+  const tens = [
+    '', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty',
+    'Seventy', 'Eighty', 'Ninety'
+  ]
+
+  const belowThousand = (n: number): string => {
+    let result = ''
+    if (n >= 100) {
+      result += `${ones[Math.floor(n / 100)]} Hundred `
+      n %= 100
+    }
+
+    if (n >= 20) {
+      result += `${tens[Math.floor(n / 10)]} `
+      n %= 10
+    }
+
+    if (n > 0) result += `${ones[n]} `
+    return result.trim()
+  }
+
+  const whole = Math.floor(value)
+  const parts: string[] = []
+  let n = whole
+
+  const groups: [number, string][] = [
+    [10000000, 'Crore'],
+    [100000, 'Lakh'],
+    [1000, 'Thousand'],
+    [1, '']
+  ]
+
+  for (const [unit, label] of groups) {
+    if (n >= unit) {
+      const amount = Math.floor(n / unit)
+      parts.push(`${belowThousand(amount)}${label ? ` ${label}` : ''}`)
+      n %= unit
+    }
+  }
+
+  const paise = Math.round((value - whole) * 100)
+  return `${parts.join(' ')} Rupees${paise ? ` and ${belowThousand(paise)} Paise` : ''} Only`
+}
+
+const quotationExtractValues = (text: string): Record<string, string> => {
+  const read = (pattern: RegExp) => text.match(pattern)?.[1]?.trim() ?? ''
+  return {
+    vendorname: read(/vendor(?:\s+name)?\s*[:=-]\s*([^\n]+)/i),
+    quotationNumber: read(/quotation(?:\s+(?:number|no\.?))?\s*[:=-]\s*([^\n]+)/i),
+    quotationDate: read(/quotation\s+date\s*[:=-]\s*([^\n]+)/i),
+    item: read(/(?:product|item)(?:\s+description)?\s*[:=-]\s*([^\n]+)/i),
+    description: read(/(?:product|item)\s+description\s*[:=-]\s*([^\n]+)/i),
+    quantity: read(/quantity\s*[:=-]\s*([0-9.,]+)/i),
+    uom: read(/(?:uom|unit)\s*[:=-]\s*([^\n]+)/i),
+    rate: read(/(?:vendor(?:-wise)?\s+)?rate\s*[:=-]\s*([0-9.,]+)/i),
+    amount: read(/(?:vendor(?:-wise)?\s+)?amount\s*[:=-]\s*([0-9.,]+)/i),
+    gstRate: read(/(?:tax|gst)\s*[:=-]\s*([0-9.,]+)/i)
+  }
+}
+
+const toSnakeCase = (value: string): string =>
+  value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+
+const localDateValue = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+const localTimeValue = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
+
+const hrFormTypes: Record<string, string> = {
+  'Bank Enquiry': 'bank-enquiry',
+  Attendance: 'attendance',
+  Employees: 'employees',
+  'Company Holidays': 'company-holidays',
+  Salary: 'salary',
+  'Salary Structure': 'salary',
+  Designations: 'designations',
+  Payroll: 'payroll',
+  Leave: 'leave',
+  'On Employment': 'on-employment',
+  'Travelling Advance': 'travelling-advance'
+}
+
+const salaryDetailsFieldMap = {
+  salaryOfferedCtc: 'salary_offered_ctc',
+  yearlyIncrement: 'yearly_increment',
+  basic: 'basic',
+  allowance1: 'allowance1',
+  allowance2: 'allowance2',
+  allowance3: 'allowance3',
+  allowance4: 'allowance4',
+  allowance5: 'allowance5',
+  allowance6: 'allowance6',
+  arrears: 'arrears',
+  gross: 'gross',
+  epf: 'epf_deduction',
+  esiInsurance: 'esi_insurance_deduction',
+  tds: 'tds',
+  canteenDeductions: 'canteen_deduction',
+  advance: 'advance_deduction',
+  loanEmi: 'loan_emi',
+  totalDeductions: 'total_deductions',
+  netSalary: 'net_salary',
+  employerEpf: 'epf_employer_share',
+  employerEsi: 'esi_employer_share',
+  employerInsurance: 'insurance_employer_share',
+  transportAllowance: 'transport_allowance',
+  canteenAllowance: 'canteen_allowance',
+  bonus: 'bonus',
+  totalCtc: 'total_ctc'
+} as const
+
+const salaryDetailsPayload = (values: Record<string, string>) => {
+  const payload: Record<string, string | null> = {
+    employee_code: values.employeeCode.trim(),
+    effective_date: values.month ? `${values.month}-01` : ''
+  }
+  Object.entries(salaryDetailsFieldMap).forEach(([formField, apiField]) => {
+    const value = values[formField]?.trim()
+    payload[apiField] = value || null
+  })
+  return payload
+}
+
+const purchaseFormTypes: Record<string, PurchaseFormType> = {
+  Vendor: 'vendors',
+  'Advance Requisition': 'advance-requisitions',
+  'Quotation Comparison': 'quotation-comparisons',
+  'Purchase Order': 'orders'
+}
+
+export const ModuleDataPage = ({
+  module,
+  title,
+  fields,
+  itemFields = [],
+  secondaryItemFields = [],
+  itemSectionTitle = 'Item Details',
+  itemAddLabel = '+ Add Item',
+  secondaryItemSectionTitle = 'Additional Details',
+  secondaryItemAddLabel = '+ Add Details',
+  onSave,
+  embedded = false,
+  onFieldChange,
+}: ModuleDataPageProps) => {
+  const [records, setRecords] = useState<PageRecord[]>([])
+  const [isSaving, setIsSaving] = useState(false)
+  const [isLoadingRecords, setIsLoadingRecords] = useState(false)
+  const [error, setError] = useState('')
+  const [successMessage, setSuccessMessage] = useState('')
+  const [lookupOptions, setLookupOptions] = useState<Record<string, ModuleFormLookup[]>>({})
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
+  const [pendingFormValues, setPendingFormValues] = useState<Record<string, string> | null>(null)
+  const [conditionalValues, setConditionalValues] = useState<Record<string, string>>({})
+  const [employmentType, setEmploymentType] = useState('')
+  const [healthInsuranceMembers, setHealthInsuranceMembers] = useState<HealthInsuranceMember[]>([
+    { id: crypto.randomUUID(), documentName: '' }
+  ])
+  const [inventoryItemRows, setInventoryItemRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
+  const [secondaryInventoryItemRows, setSecondaryInventoryItemRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
+  
+  const [, setProformaGrandTotal] = useState(0)
+  const [indentItemSelections, setIndentItemSelections] = useState<Record<string, string>>({})
+  const [indentReviewValues, setIndentReviewValues] = useState<Record<string, string> | null>(null)
+  const [indentSubmissionStarted, setIndentSubmissionStarted] = useState(false)
+  const indentConfirmedRef = useRef(false)
+  const [legacyHealthInsuranceDetails, setLegacyHealthInsuranceDetails] = useState('')
+  const formRef = useRef<HTMLFormElement>(null)
+  const geoRequests = useRef<Record<string, number>>({})
+  const customerRequests = useRef<Record<string, number>>({})
+  const [sameAsConsignee, setSameAsConsignee] = useState(false)
+  const fieldsRef = useRef(fields)
+  const itemFieldsRef = useRef(itemFields)
+  const secondaryItemFieldsRef = useRef(secondaryItemFields)
+  useEffect(() => {
+    fieldsRef.current = fields
+  }, [fields])
+  useEffect(() => {
+    itemFieldsRef.current = itemFields
+    secondaryItemFieldsRef.current = secondaryItemFields
+  }, [itemFields, secondaryItemFields])
+  const isTravellingAdvance = module === 'hr' && title === 'Travelling Advance'
+  const isCandidateEnquiry = module === 'hr' && title === 'Candidate Enquiry'
+  const isOnEmployment = module === 'hr' && title === 'On Employment'
+  const isDesignationPage = module === 'hr' && title === 'Employee Hierarchy'
+  const isCompanyHolidayPage = module === 'hr' && title === 'Company Holidays'
+  const isSalaryStructurePage = module === 'hr' && title === 'Salary Structure'
+  const isInventoryDetailForm =
+  itemFields.length > 0 &&
+  (module === 'inventory' || module === 'purchase' ||
+    (module === 'ar' &&
+      ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title)))
+  const isStockItemPage = module === 'inventory' && title === 'Stock Item'
+  const isIndentPage = module === 'inventory' && title === 'Indent'
+  const isProformaInvoice = module === 'ar' && title === 'Proforma Invoice'
+  const hrFormType = module === 'hr' ? hrFormTypes[title] : undefined
+  const purchaseFormType = module === 'purchase' ? purchaseFormTypes[title] : undefined
+  const isHRRecordForm = Boolean(hrFormType)
+  const isPurchaseRecordForm = Boolean(purchaseFormType)
+  const moduleFormResource = getModuleFormResource(module, title)
+  const isModuleRecordForm = Boolean(moduleFormResource)
+  const canDeleteModuleRecord =
+    isModuleRecordForm &&
+    moduleFormResource !== 'fixed-assets' &&
+    moduleFormResource !== 'tax-applicability'
+  const canEditRecords = isHRRecordForm || isCandidateEnquiry || isPurchaseRecordForm || isModuleRecordForm
+  const fieldIdPrefix = embedded
+    ? `${module}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+    : module
+
+  const [qualificationRows, setQualificationRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
+
+  const [previousEmploymentRows, setPreviousEmploymentRows] = useState<DynamicRow[]>([
+    { id: crypto.randomUUID() }
+  ])
+
+  const qualificationStart = fields.findIndex(
+    (field) => field.section === 'Qualification'
+  )
+
+  const currentEmploymentStart = fields.findIndex(
+    (field) => field.section === 'Current Employment Details'
+  )
+
+  const previousEmploymentStart = fields.findIndex(
+    (field) => field.section === 'Previous Employment Details'
+  )
+
+  const getSectionFields = (startIndex: number) => {
+    if (startIndex === -1) return []
+
+    let endIndex = fields.length
+
+    for (let i = startIndex + 1; i < fields.length; i++) {
+      if (fields[i].section) {
+        endIndex = i
+        break
+      }
+    }
+
+    return fields.slice(startIndex, endIndex)
+  }
+
+  const qualificationFields = getSectionFields(qualificationStart)
+  const currentEmploymentFields = getSectionFields(currentEmploymentStart)
+  const previousEmploymentFields = getSectionFields(previousEmploymentStart)
+
+  const dynamicFieldIndexes = new Set<number>()
+  const currentEmploymentIndexes = new Set<number>()
+
+  if (isCandidateEnquiry && qualificationStart !== -1) {
+    qualificationFields.forEach((_, index) => {
+      dynamicFieldIndexes.add(qualificationStart + index)
+    })
+  }
+
+  if (isCandidateEnquiry && currentEmploymentStart !== -1) {
+    currentEmploymentFields.forEach((_, index) => {
+      currentEmploymentIndexes.add(currentEmploymentStart + index)
+    })
+  }
+
+  if (isCandidateEnquiry && previousEmploymentStart !== -1) {
+    previousEmploymentFields.forEach((_, index) => {
+      dynamicFieldIndexes.add(previousEmploymentStart + index)
+    })
+  }
+
+  const [employeeCode, setEmployeeCode] = useState('')
+  const [employeeName, setEmployeeName] = useState('')
+  const [designation, setDesignation] = useState('')
+  const [department, setDepartment] = useState('')
+  const [placeToBeVisited, setPlaceToBeVisited] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [purpose, setPurpose] = useState('')
+  const [budgets, setBudgets] = useState<BudgetRow[]>([{ type: '', amount: '' }])
+  const [otherExpenseType, setOtherExpenseType] = useState('')
+  const [otherExpenseAmount, setOtherExpenseAmount] = useState('')
+  const [showReview, setShowReview] = useState(false)
+  const [lookupMessage, setLookupMessage] = useState('')
+  const [submitMessage, setSubmitMessage] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const mapCandidateEnquiryRecord = useCallback((
+    item: UserEnquiryRecord,
+    index: number
+  ): PageRecord => {
+    const values: Record<string, string> = {}
+
+    fieldsRef.current.forEach((field) => {
+      const backendKey = toSnakeCase(field.name)
+      const value = item[backendKey] ?? item[field.name]
+
+      values[field.name] =
+        value === null || value === undefined ? '' : String(value)
+    })
+
+    const aliases: Record<string, string> = {
+      dob: 'date_of_birth',
+      email: 'personal_email',
+      aadhaarNumber: 'aadhaar',
+      panNumber: 'pan',
+      passportNumber: 'passport_no',
+      emergencyContact1: 'emergency_phone_1',
+      emergencyContact2: 'emergency_phone_2',
+      motherTongue: 'mother_tongue',
+      otherLanguages: 'other_languages_known',
+      yearOfPassing: 'year_of_pass',
+      attachDocuments: 'highest_qualification_document',
+      employmentType: 'employment_type',
+      designation: 'current_position',
+      currentCTC: 'current_ctc',
+      currentResponsibilities: 'role_responsibilities',
+      previousEmployer: 'previous_employer_name',
+      previousDesignation: 'previous_employer_position',
+      previousDepartment: 'previous_employer_department',
+      previousCTC: 'previous_employer_ctc',
+      previousRelievedOn: 'previous_working_to',
+      previousResponsibilities: 'previous_employer_role'
+    }
+
+    Object.entries(aliases).forEach(([frontendKey, backendKey]) => {
+      const value = item[backendKey]
+      if (value !== null && value !== undefined) {
+        values[frontendKey] = String(value)
+      }
+    })
+
+    return {
+      id: String(item.id ?? index),
+      values,
+      data: item
+    }
+  }, [])
+
+  const mapHRFormRecord = useCallback((item: HRFormRecord, index: number): PageRecord => {
+    const values: Record<string, string> = {}
+
+    if (item.form_type === 'travelling-advance') {
+      values.employeeCode = String(item.payload.employee_code ?? '')
+      values.employeeName = String(item.payload.employee_name ?? '')
+      values.placeToBeVisited = String(item.payload.place_to_be_visited ?? '')
+      values.totalAdvance = String(item.payload.total_advance ?? '')
+      values.totalAdvanceWords = String(item.payload.total_advance_words ?? '')
+    } else {
+      fieldsRef.current.forEach((field) => {
+        const value = item.payload[field.name]
+        values[field.name] =
+          value === null || value === undefined ? '' : String(value)
+      })
+    }
+
+    return {
+      id: String(item.id ?? index),
+      values,
+      data: item.payload
+    }
+  }, [])
+
+  const mapDesignationRecord = useCallback((item: DesignationRecord): PageRecord => ({
+    id: String(item.id),
+    values: {
+      designationCode: item.designation_code,
+      designation: item.designation_name,
+      department: item.department ?? '',
+      reportingHead: item.immediate_reporting_head ?? '',
+      responsibilities: item.role_and_responsibilities ?? '',
+      description: item.description ?? ''
+    },
+    data: item
+  }), [])
+
+  const mapCompanyHolidayRecord = useCallback((item: CompanyHolidayRecord): PageRecord => ({
+    id: String(item.id),
+    values: {
+      holidayName: item.holiday_name,
+      holidayDate: item.holiday_date,
+      location: item.location_office ?? '',
+      holidayType: item.holiday_type ?? '',
+      description: item.description ?? ''
+    },
+    data: item
+  }), [])
+
+  const mapSalaryDetailsRecord = useCallback((
+    item: SalaryDetailsRecord,
+    index: number,
+    fallbackEmployeeName = ''
+  ): PageRecord => ({
+    id: String(item.id ?? index),
+    values: {
+      employeeCode: String(item.employee_code ?? ''),
+      employeeName: item.employee_name ?? fallbackEmployeeName,
+      month: item.effective_date?.slice(0, 7) ?? '',
+      salaryOfferedCtc: String(item.salary_offered_ctc ?? ''),
+      yearlyIncrement: String(item.yearly_increment ?? ''),
+      basic: String(item.basic ?? ''),
+      allowance1: String(item.allowance1 ?? ''),
+      allowance2: String(item.allowance2 ?? ''),
+      allowance3: String(item.allowance3 ?? ''),
+      allowance4: String(item.allowance4 ?? ''),
+      allowance5: String(item.allowance5 ?? ''),
+      allowance6: String(item.allowance6 ?? ''),
+      arrears: String(item.arrears ?? ''),
+      gross: String(item.gross ?? ''),
+      epf: String(item.epf_deduction ?? ''),
+      esiInsurance: String(item.esi_insurance_deduction ?? ''),
+      tds: String(item.tds ?? ''),
+      canteenDeductions: String(item.canteen_deduction ?? ''),
+      advance: String(item.advance_deduction ?? ''),
+      loanEmi: String(item.loan_emi ?? ''),
+      totalDeductions: String(item.total_deductions ?? ''),
+      netSalary: String(item.net_salary ?? ''),
+      employerEpf: String(item.epf_employer_share ?? ''),
+      employerEsi: String(item.esi_employer_share ?? ''),
+      employerInsurance: String(item.insurance_employer_share ?? ''),
+      transportAllowance: String(item.transport_allowance ?? ''),
+      canteenAllowance: String(item.canteen_allowance ?? ''),
+      bonus: String(item.bonus ?? ''),
+      totalCtc: String(item.total_ctc ?? '')
+    },
+    data: item
+  }), [])
+
+  const mapPurchaseFormRecord = useCallback((
+    item: PurchaseFormRecord,
+    index: number
+  ): PageRecord => {
+    const values: Record<string, string> = {}
+    fieldsRef.current.forEach((field) => {
+      const value = item.payload[field.name]
+      values[field.name] =
+        value === null || value === undefined ? '' : String(value)
+    })
+    const data: Record<string, unknown> = { ...item.payload }
+    for (const collection of ['items', 'vendors', 'addresses', 'bankAccounts']) {
+      if (typeof data[collection] === 'string') {
+        try {
+          const parsed = JSON.parse(data[collection])
+          data[collection] = Array.isArray(parsed) ? parsed : []
+        } catch {
+          data[collection] = []
+        }
+      }
+    }
+    return {
+      id: String(item.id ?? index),
+      values,
+      data
+    }
+  }, [])
+
+  const mapModuleFormRecord = useCallback((
+    item: ModuleFormRecord,
+    index: number
+  ): PageRecord => {
+    const values: Record<string, string> = {}
+    fieldsRef.current.forEach((field) => {
+      const value = item.payload[field.name]
+      values[field.name] =
+        value === null || value === undefined ? '' : String(value)
+    })
+    if (Array.isArray(item.payload.items)) {
+      values.items = JSON.stringify(item.payload.items)
+    }
+    return {
+      id: String(item.id ?? index),
+      values,
+      data: item.payload
+    }
+  }, [])
+
+  useEffect(() => {
+    if (
+      !isCandidateEnquiry &&
+      !isCompanyHolidayPage &&
+      !isSalaryStructurePage &&
+      !hrFormType &&
+      !purchaseFormType &&
+      !moduleFormResource &&
+      !isDesignationPage
+    ) return
+
+    let cancelled = false
+    const loadRecords = async () => {
+      setIsLoadingRecords(true)
+      setError('')
+      try {
+        if (isCandidateEnquiry) {
+          const lookupNames = [
+            ...new Set(
+              fieldsRef.current.flatMap((field) =>
+                field.lookup ? [field.lookup] : []
+              )
+            )
+          ].filter((lookup) => !['states', 'pincodes'].includes(lookup))
+          const [data, lookups] = await Promise.all([
+            getUserEnquiries(),
+            Promise.all(
+              lookupNames.map(async (lookup) => [
+                lookup,
+                await getModuleFormLookups(module, lookup)
+              ] as const)
+            )
+          ])
+          if (!cancelled) {
+            setRecords(data.map(mapCandidateEnquiryRecord))
+            setLookupOptions(Object.fromEntries(lookups))
+          }
+        } else if (isCompanyHolidayPage) {
+          const data = await getCompanyHolidays()
+          if (!cancelled) setRecords(data.map(mapCompanyHolidayRecord))
+        } else if (isSalaryStructurePage) {
+          const data = await getSalaryDetails()
+          if (!cancelled) {
+            setRecords(
+              data.map((item, index) => mapSalaryDetailsRecord(item, index))
+            )
+          }
+
+        } else if (hrFormType) {
+          const needsDesignationLookup =
+            isOnEmployment && fieldsRef.current.some((field) => field.lookup === 'designations')
+          const needsCompanyHolidayLookup =
+            title === 'Attendance' &&
+            fieldsRef.current.some((field) => field.lookup === 'company-holidays')
+          const [data, designations] = await Promise.all([
+            getHRFormRecords(hrFormType),
+            needsDesignationLookup ? getDesignations() : Promise.resolve(null)
+          ])
+          if (!cancelled) {
+            setRecords(data.map(mapHRFormRecord))
+            if (designations) {
+              setLookupOptions((current) => ({
+                ...current,
+                designations: designations.map((item) => ({
+                  id: item.id,
+                  label: item.designation_name
+                }))
+              }))
+            }
+          }
+          if (!cancelled && needsCompanyHolidayLookup) {
+            try {
+              const holidays = await getCompanyHolidays()
+              if (!cancelled) {
+                setLookupOptions((current) => ({
+                  ...current,
+                  'company-holidays': holidays.map((holiday) => ({
+                    id: holiday.id,
+                    label: `${holiday.holiday_name} - ${holiday.holiday_date.slice(0, 10)}`
+                  }))
+                }))
+              }
+            } catch (holidayError) {
+              if (!cancelled) {
+                setError(
+                  holidayError instanceof Error
+                    ? `Unable to load Company Holidays: ${holidayError.message}`
+                    : 'Unable to load Company Holidays.'
+                )
+              }
+            }
+          }
+        } else if (isDesignationPage) {
+          const data = await getDesignations()
+          if (!cancelled) setRecords(data.map(mapDesignationRecord))
+        } else if (purchaseFormType) {
+          const lookupNames = [
+            ...new Set([
+              ...fieldsRef.current,
+              ...itemFieldsRef.current,
+              ...secondaryItemFieldsRef.current
+            ].flatMap((field) => field.lookup ? [field.lookup] : []))
+          ].filter((lookup) => !['states', 'pincodes'].includes(lookup))
+          const profileLookupNames = lookupNames.filter(
+            (lookup) => ['name&address', 'address'].includes(lookup)
+          )
+          const regularLookupNames = lookupNames.filter(
+            (lookup) => !profileLookupNames.includes(lookup)
+          )
+          const [data, lookups] = await Promise.all([
+            getPurchaseRecords(purchaseFormType),
+            Promise.all(
+              regularLookupNames.map(async (lookup) => [
+                lookup,
+                await getModuleFormLookups(module, lookup)
+              ] as const)
+            )
+          ])
+          const profileOptions = profileLookupNames.length
+            ? await getProfiles()
+            : []
+          const profileLookups = profileLookupNames.map((lookup) => [
+            lookup,
+            profileOptions.map((profile) => {
+              const address = [
+                profile.streetNameRoadNo,
+                profile.areaColony,
+                profile.city,
+                profile.state,
+                profile.pinCode,
+                profile.country
+              ].filter(Boolean).join(', ')
+              return {
+                id: profile.id,
+                label:
+                  lookup === 'name&address'
+                    ? `${String(profile.nameOfOrganization ?? '')} - ${address}`
+                    : address
+              }
+            })
+          ] as const)
+          if (!cancelled) {
+            setRecords(data.map(mapPurchaseFormRecord))
+            setLookupOptions(Object.fromEntries([...lookups, ...profileLookups]))
+          }
+        } else if (moduleFormResource) {
+          const [data, lookups] = await Promise.all([
+            getModuleFormRecords(module, moduleFormResource),
+            Promise.all(
+              [...new Set([
+                ...fieldsRef.current,
+                ...(module === 'ar' && ['Quotation', 'Invoice'].includes(title)
+                  ? itemFieldsRef.current
+                  : [])
+              ].flatMap((field) => field.lookup ? [field.lookup] : []))]
+  .filter((lookup) => !['states', 'pincodes'].includes(lookup))
+  .map(async (lookup) => [lookup, await getModuleFormLookups(module, lookup)] as const)
+            )
+          ])
+          if (!cancelled) {
+            setRecords(data.map(mapModuleFormRecord))
+            setLookupOptions(Object.fromEntries(lookups))
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setError(
+            error instanceof Error
+              ? `Unable to load ${title} records: ${error.message}`
+              : `Unable to load ${title} records.`
+          )
+        }
+      } finally {
+        if (!cancelled) setIsLoadingRecords(false)
+      }
+    }
+
+    void loadRecords()
+    return () => {
+      cancelled = true
+    }
+  }, [
+    isCandidateEnquiry,
+    isCompanyHolidayPage,
+    isSalaryStructurePage,
+    isDesignationPage,
+    isOnEmployment,
+    hrFormType,
+    purchaseFormType,
+    module,
+    moduleFormResource,
+    title,
+    mapCandidateEnquiryRecord,
+    mapHRFormRecord,
+    mapDesignationRecord,
+    mapCompanyHolidayRecord,
+    mapSalaryDetailsRecord,
+    mapPurchaseFormRecord,
+    mapModuleFormRecord
+  ])
+
+  useEffect(() => {
+    if (!pendingFormValues || !formRef.current) return
+    Object.entries(pendingFormValues).forEach(([name, value]) => {
+      const input = formRef.current?.querySelector<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >(`[name="${CSS.escape(name)}"]`)
+      if (input && !(input instanceof HTMLInputElement && input.type === 'file')) {
+        input.value = value
+      }
+    })
+    setPendingFormValues(null)
+  }, [pendingFormValues, qualificationRows, previousEmploymentRows, healthInsuranceMembers, conditionalValues])
+
+  const budgetTotal = budgets.reduce(
+    (total, row) => total + (Number(row.amount) || 0),
+    0
+  )
+  const totalAdvance = budgetTotal + (Number(otherExpenseAmount) || 0)
+  const totalWords = numberToWords(totalAdvance)
+
+  // Each form may contain several independent address groups.
+  const geoField = (source: ModulePageField, kind: GeoKind) =>
+    fields.find(candidate => geoKind(candidate) === kind && geoPrefix(candidate) === geoPrefix(source))
+
+  const formInput = (name: string) => formRef.current?.elements.namedItem(name) as
+    (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)
+
+  const selectSavedValue = (field: ModulePageField, value: string) => {
+    const input = formInput(field.name)
+    if (!input) return
+    if (input instanceof HTMLSelectElement) {
+      const options = lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup ?? ''] ?? []
+      input.value = String(options.find(option => String(option.id) === value || option.label === value)?.id ?? value)
+    } else input.value = value
+  }
+
+  const loadGeo = async (countryField: ModulePageField, country: string, state: string, _pincode: string) => {
+    const stateField = geoField(countryField, 'state')
+    const pinField = geoField(countryField, 'pin')
+    const key = countryField.name
+    const requestId = (geoRequests.current[key] ?? 0) + 1
+    geoRequests.current[key] = requestId
+    if (!country || !stateField?.lookup) return
+    const countries = lookupOptions[countryField.lookup ?? 'countries'] ?? []
+    const countryId = String(countries.find(option =>
+      String(option.id) === country || option.label === country)?.id ?? country)
+    try {
+      const states = await getModuleFormLookups(module, stateField.lookup, { country_id: countryId })
+      if (geoRequests.current[key] !== requestId) return
+      setLookupOptions(current => ({ ...current, [`field:${stateField.name}`]: states }))
+      if (!state || !pinField?.lookup) return
+      const stateOption = states.find(option => String(option.id) === state || option.label === state)
+      if (!stateOption) return
+      const pincodeList = await getModuleFormLookups(module, pinField.lookup, {
+        country_id: countryId, state_name: stateOption.label
+      })
+      if (geoRequests.current[key] !== requestId) return
+      setLookupOptions(current => ({ ...current, [`field:${pinField.name}`]: pincodeList }))
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to load address dropdowns.')
+    }
+  }
+
+    const fillPurchaseVendor = async (id: string) => {
+      if (!id) return
+      const vendor = (await getPurchaseRecords('vendors')).find(
+        (record) => String(record.id) === id
+      )
+      if (!vendor) return
+      const payload = vendor.payload
+      const values: Record<string, string> = {
+        vendorId: id,
+        streetNumber: payload.streetNumber ?? '',
+        streetName: payload.streetName ?? '',
+        city: payload.city ?? '',
+        state: payload.state ?? '',
+        country: payload.country ?? '',
+        zipcode: payload.zipcode ?? '',
+        bankDetails: payload.bankDetails ?? '',
+        bankName: payload.bankName ?? '',
+        accountNumber: payload.accountNumber ?? '',
+        ifscCode: payload.ifscCode ?? ''
+      }
+      for (const [name, value] of Object.entries(values)) {
+        const input = formInput(name)
+        if (input) input.value = value
+      }
+      const countryField = fields.find(
+        (field) => geoKind(field) === 'country'
+      )
+      if (countryField) {
+        const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+          (option) => option.label === values.country
+        )
+        const countryInput = formInput(countryField.name)
+        if (countryInput && countryOption) {
+          countryInput.value = String(countryOption.id)
+        }
+        await loadGeo(
+          countryField,
+          values.country,
+          values.state,
+          values.zipcode
+        )
+        const stateField = geoField(countryField, 'state')
+        const pinField = geoField(countryField, 'pin')
+        if (stateField && formInput(stateField.name)) {
+          formInput(stateField.name)!.value = values.state
+        }
+        if (pinField && formInput(pinField.name)) {
+          formInput(pinField.name)!.value = values.zipcode
+        }
+      }
+    }
+
+    const fillPurchaseOrder = async (id: string) => {
+      if (!id) return
+      const order = (await getPurchaseRecords('orders')).find(
+        (record) => String(record.id) === id
+      )
+      if (!order) return
+      const payload = order.payload
+      const values: Record<string, string> = {
+        purchaseOrderId: id,
+        purchaseOrderDate: payload.orderDate ?? '',
+        PurchaseOrderValueBeforeGST: payload.totalAmount ?? '',
+        purchaseOrderValueAfterGST: payload.grandTotal ?? '',
+        vendorname: payload.vendorname ?? '',
+        streetNumber: payload.streetNumber ?? '',
+        streetName: payload.streetName ?? '',
+        city: payload.city ?? '',
+        state: payload.state ?? '',
+        country: payload.country ?? '',
+        zipcode: payload.zipcode ?? '',
+        bankDetails: payload.bankDetails ?? '',
+        bankName: payload.bankName ?? '',
+        accountNumber: payload.accountNumber ?? '',
+        ifscCode: payload.ifscCode ?? ''
+      }
+      for (const [name, value] of Object.entries(values)) {
+        const input = formInput(name)
+        if (input) input.value = value
+      }
+      const vendorInput = formInput('vendorname')
+      const vendorOption = lookupOptions.vendors?.find(
+        (option) => option.label === values.vendorname
+      )
+      if (vendorInput && vendorOption) {
+        vendorInput.value = String(vendorOption.id)
+      }
+      const countryField = fields.find(
+        (field) => geoKind(field) === 'country'
+      )
+      if (countryField) {
+        const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+          (option) => option.label === values.country
+        )
+        const countryInput = formInput(countryField.name)
+        if (countryInput && countryOption) {
+          countryInput.value = String(countryOption.id)
+        }
+        await loadGeo(
+          countryField,
+          values.country,
+          values.state,
+          values.zipcode
+        )
+        const stateField = geoField(countryField, 'state')
+        const pinField = geoField(countryField, 'pin')
+        if (stateField && formInput(stateField.name)) {
+          formInput(stateField.name)!.value = values.state
+        }
+        if (pinField && formInput(pinField.name)) {
+          formInput(pinField.name)!.value = values.zipcode
+        }
+      }
+    }
+
+  const fillCustomer = async (selection: 'consignee' | 'buyer' | 'customer', id: string) => {
+    const requestId = (customerRequests.current[selection] ?? 0) + 1
+    customerRequests.current[selection] = requestId
+    if (!id) return
+    try {
+      // Existing endpoint returns full persisted customer payload; lightweight lookups return only id/label.
+      const customer = await getModuleFormRecord('ar', 'customers', id)
+      if (customerRequests.current[selection] !== requestId) return
+      const source = customer.payload
+      const prefix = selection === 'customer' ? '' : selection
+      const pairs: Record<string, string> = {
+        StreetNumber: 'billToStreetNumber', StreetName: 'billToStreetName',
+        City: 'billToCity', State: 'billToState', Country: 'billToCountry',
+        Pin: 'billToPin', Region: 'region', Pan: 'billToPan', Gstin: 'billToGstin'
+      }
+      for (const [suffix, sourceKey] of Object.entries(pairs)) {
+        const target = prefix ? `${prefix}${suffix}` : suffix.charAt(0).toLowerCase() + suffix.slice(1)
+        const input = formInput(target)
+        if (!input) continue
+        const raw = source[sourceKey]
+        const text = raw == null ? '' : String(raw)
+        if (suffix === 'Country' && input instanceof HTMLSelectElement) {
+          const countries = lookupOptions.countries ?? []
+          input.value = String(countries.find(option => option.label === text || String(option.id) === text)?.id ?? text)
+        } else input.value = text
+      }
+      if (selection === 'customer' && title === 'Quotation') {
+        const deliveryAddress = formInput('addressOfDelivery')
+        if (deliveryAddress) {
+          const shipToAddress = source.shipToAddress
+          const shipToParts = [
+            source.shipToStreetNumber,
+            source.shipToStreetName,
+            source.shipToCity,
+            source.shipToState,
+            source.shipToCountry,
+            source.shipToPin,
+          ]
+          const composedShipToAddress = shipToParts
+            .filter((part) => part != null && String(part).trim())
+            .join(', ')
+          deliveryAddress.value = String(
+            shipToAddress ??
+              composedShipToAddress ??
+              ''
+          )
+        }
+      }
+      const countryField = fields.find(field => field.name === (prefix ? `${prefix}Country` : 'country'))
+      if (countryField) {
+        const country = String(formInput(countryField.name)?.value ?? '')
+        const state = String(formInput(prefix ? `${prefix}State` : 'state')?.value ?? '')
+        const pin = String(formInput(prefix ? `${prefix}Pin` : 'pin')?.value ?? '')
+        await loadGeo(countryField, country, state, pin)
+        const stateField = geoField(countryField, 'state')
+        const pinField = geoField(countryField, 'pin')
+        if (stateField) {
+          const states = lookupOptions[`field:${stateField.name}`] ?? []
+          const selected = states.find(option => option.label === state || String(option.id) === state)
+          if (selected && formInput(stateField.name)) formInput(stateField.name)!.value = String(selected.id)
+        }
+        if (pinField && formInput(pinField.name)) formInput(pinField.name)!.value = pin
+      }
+      if (selection === 'consignee' && sameAsConsignee) copyConsigneeToBuyer()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not load customer details.')
+    }
+  }
+
+  const copyConsigneeToBuyer = () => {
+    const names = ['StreetNumber', 'StreetName', 'City', 'Country', 'State', 'Pin', 'Region', 'Pan', 'Gstin']
+    for (const suffix of names) {
+      const source = formInput(`consignee${suffix}`)
+      const target = formInput(`buyer${suffix}`)
+      if (source && target) target.value = source.value
+    }
+    const countryField = fields.find(field => field.name === 'buyerCountry')
+    if (countryField) void loadGeo(countryField,
+      String(formInput('buyerCountry')?.value ?? ''),
+      String(formInput('buyerState')?.value ?? ''),
+      String(formInput('buyerPin')?.value ?? ''))
+  }
+
+  const lookupEmployee = async (code: string) => {
+    if (!code.trim()) return
+
+    try {
+      setLookupMessage('Searching employee...')
+
+      const data = await getHREmployeeByCode(code.trim())
+      setEmployeeName(data.employee_name ?? '')
+      setDesignation(data.designation ?? '')
+      setDepartment(data.department ?? '')
+      setLookupMessage('Employee details loaded.')
+    } catch {
+      setLookupMessage('Employee details could not be loaded. Please verify the employee code and API connection.')
+    }
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setShowReview(true)
+  }
+
+  const submitTravellingAdvance = async () => {
+    setSubmitting(true)
+    setSubmitMessage('')
+
+    const payload = {
+      employee_code: employeeCode,
+      employee_name: employeeName,
+      designation,
+      department,
+      from_date: fromDate,
+      to_date: toDate,
+      place_to_be_visited: placeToBeVisited,
+      purpose_of_visit: purpose,
+      budget_items: budgets
+        .filter((row) => row.type.trim())
+        .map((row) => ({
+          type_of_budget: row.type,
+          amount: Number(row.amount) || 0
+        })),
+      other_expense_type: otherExpenseType,
+      other_expense_amount: Number(otherExpenseAmount) || 0,
+      total_advance: totalAdvance,
+      total_advance_words: totalWords
+    }
+
+    try {
+      const saved = editingRecordId
+        ? await updateHRFormRecord('travelling-advance', editingRecordId, payload)
+        : await createHRFormRecord('travelling-advance', payload)
+      const record = mapHRFormRecord(saved, records.length)
+      setRecords((current) =>
+        editingRecordId
+          ? current.map((item) => item.id === editingRecordId ? record : item)
+          : [...current, record]
+      )
+
+      setSubmitMessage(
+        editingRecordId
+          ? 'Travelling Advance updated successfully.'
+          : 'Travelling Advance submitted successfully.'
+      )
+      setEditingRecordId(null)
+      setShowReview(false)
+      setEmployeeCode('')
+      setEmployeeName('')
+      setDesignation('')
+      setDepartment('')
+      setPlaceToBeVisited('')
+      setFromDate('')
+      setToDate('')
+      setPurpose('')
+      setBudgets([{ type: '', amount: '' }])
+      setOtherExpenseType('')
+      setOtherExpenseAmount('')
+    } catch (error) {
+      setSubmitMessage(
+        error instanceof Error
+          ? `Submit failed: ${error.message}`
+          : 'Submit failed. Check the backend API.'
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+const getInputForRow = (rowId: string, fieldName: string) =>
+  formRef.current?.querySelector<HTMLInputElement>(
+    `[name="inventoryItem_${rowId}_${fieldName}"]`
+  )
+  const calculateFormValues = (
+    form: HTMLFormElement,
+    aggregateQuotationTotals = false
+  ) => {
+  const getElement = (name: string) =>
+    Array.from(form.elements).find(
+      (element) =>
+        'name' in element &&
+        String(element.name).toLowerCase() === name.toLowerCase()
+    ) as HTMLInputElement | undefined
+  const getValue = (name: string) => {
+    const input = getElement(name)
+    return Number(input?.value || 0)
+  }
+
+  const setValue = (name: string, value: number) => {
+    const input = form.elements.namedItem(name) as HTMLInputElement | null
+    if (input) input.value = value.toFixed(2)
+  }
+
+  const elements = Array.from(form.elements) as HTMLInputElement[]
+
+  const prefixes = new Set(
+    elements
+      .map((input) => input.name.replace(/_(quantity|rate|amount|gst|gstrate|tax|totalAmount)$/i, ''))
+      .filter((name) => name !== '')
+  )
+
+  prefixes.forEach((prefix) => {
+    const quantity = getValue(`${prefix}_quantity`)
+    const rate = getValue(`${prefix}_rate`)
+
+    if (
+      elements.some((input) => input.name === `${prefix}_quantity`) &&
+      elements.some((input) => input.name === `${prefix}_rate`)
+    ) {
+      const amount = quantity * rate
+      const gstRate = getValue(`${prefix}_gstrate`)
+      const gst = amount * gstRate / 100
+      const grandTotal = amount + gst
+
+      setValue(`${prefix}_amount`, amount)
+      setValue(`${prefix}_gst`, gst)
+      setValue(`${prefix}_tax`, gst)
+      setValue(`${prefix}_totalAmount`, grandTotal)
+    }
+  })
+
+  if (aggregateQuotationTotals || title === 'Invoice') {
+    const itemAmount = elements
+      .filter((input) =>
+        input.name.startsWith('inventoryItem_') &&
+        input.name.endsWith('_amount')
+      )
+      .reduce((sum, input) => sum + Number(input.value || 0), 0)
+    const itemGst = elements
+      .filter((input) =>
+        input.name.startsWith('inventoryItem_') &&
+        input.name.endsWith('_gst')
+      )
+      .reduce((sum, input) => sum + Number(input.value || 0), 0)
+    setValue('total', itemAmount)
+    setValue('gst', itemGst)
+    setValue('grandTotal', itemAmount + itemGst)
+    if (title === 'Invoice') setValue('amountDue', itemAmount + itemGst)
+  }
+}
+
+  const renderDynamicField = (
+    field: ModulePageField,
+    rowId: string,
+    sectionName: string,
+    rowIndex?: number
+  ) => {
+    const inputId = `${sectionName}-${rowId}-${field.name}`
+    const inputName = `${sectionName}_${rowId}_${field.name}`
+
+    return (
+      <div className="col-md-6" key={inputId}>
+        <label className="form-label" htmlFor={inputId}>
+          {field.label}
+        </label>
+
+        {field.type === 'select' ? (
+          <select
+            className="form-select"
+            id={inputId}
+            name={inputName}
+            required={field.required ?? !isCandidateEnquiry}
+            disabled={field.readOnly}
+            value={isIndentPage && field.name === 'item' ? indentItemSelections[rowId] ?? '' : undefined}
+            defaultValue={isIndentPage && field.name === 'item' ? undefined : ''}
+            onChange={(event) => {
+              const kind = geoKind(field)
+              const countryField =
+                kind === 'country'
+                  ? field
+                  : itemFields.find(
+                      (candidate) =>
+                        geoKind(candidate) === 'country' &&
+                        geoPrefix(candidate) === geoPrefix(field)
+                    )
+              const stateField = itemFields.find(
+                (candidate) =>
+                  geoKind(candidate) === 'state' &&
+                  geoPrefix(candidate) === geoPrefix(field)
+              )
+              const pinField = itemFields.find(
+                (candidate) =>
+                  geoKind(candidate) === 'pin' &&
+                  geoPrefix(candidate) === geoPrefix(field)
+              )
+              if (kind === 'country' && stateField?.lookup) {
+                const stateInput = getInputForRow(rowId, stateField.name)
+                const pinInput = pinField
+                  ? getInputForRow(rowId, pinField.name)
+                  : null
+                if (stateInput) stateInput.value = ''
+                if (pinInput) pinInput.value = ''
+                getModuleFormLookups(module, stateField.lookup, {
+                  country_id: event.currentTarget.value
+                })
+                  .then((states) =>
+                    setLookupOptions((current) => ({
+                      ...current,
+                      [`field:${sectionName}_${rowId}_${stateField.name}`]: states,
+                      ...(pinField
+                        ? {
+                            [`field:${sectionName}_${rowId}_${pinField.name}`]: []
+                          }
+                        : {})
+                    }))
+                  )
+                  .catch((error) =>
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load states.'
+                    )
+                  )
+              }
+              if (kind === 'state' && countryField && pinField?.lookup) {
+                const countryValue =
+                  getInputForRow(rowId, countryField.name)?.value ?? ''
+                const pinInput = getInputForRow(rowId, pinField.name)
+                if (pinInput) pinInput.value = ''
+                getModuleFormLookups(module, pinField.lookup, {
+                  country_id: countryValue,
+                  state_name: event.currentTarget.value
+                })
+                  .then((pincodes) =>
+                    setLookupOptions((current) => ({
+                      ...current,
+                      [`field:${sectionName}_${rowId}_${pinField.name}`]: pincodes
+                    }))
+                  )
+                  .catch((error) =>
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load pincodes.'
+                    )
+                  )
+              }
+              if (
+                module === 'purchase' &&
+                field.name === 'vendorname' &&
+                event.currentTarget.value
+              ) {
+                const vendorId = event.currentTarget.value
+                getPurchaseRecords('vendors')
+                  .then(async (vendors) => {
+                    const vendor = vendors.find(
+                      (record) => String(record.id) === vendorId
+                    )
+                    if (!vendor) return
+                    const values: Record<string, string> = {
+                      streetNumber: vendor.payload.streetNumber ?? '',
+                      streetName: vendor.payload.streetName ?? '',
+                      city: vendor.payload.city ?? '',
+                      state: vendor.payload.state ?? '',
+                      country: vendor.payload.country ?? '',
+                      zipcode: vendor.payload.zipcode ?? ''
+                    }
+                    for (const [name, value] of Object.entries(values)) {
+                      const input = getInputForRow(rowId, name)
+                      if (input) input.value = value
+                    }
+                    const countryInput = getInputForRow(rowId, 'country')
+                    const countryOption = lookupOptions.countries?.find(
+                      (option) =>
+                        option.label === values.country ||
+                        String(option.id) === values.country
+                    )
+                    if (countryInput && countryOption) {
+                      countryInput.value = String(countryOption.id)
+                    }
+                    if (countryOption) {
+                      const states = await getModuleFormLookups(
+                        module,
+                        'states',
+                        { country_id: countryOption.id }
+                      )
+                      setLookupOptions((current) => ({
+                        ...current,
+                        [`field:inventoryItem_${rowId}_state`]: states
+                      }))
+                      const stateInput = getInputForRow(rowId, 'state')
+                      const stateOption = states.find(
+                        (option) =>
+                          option.label === values.state ||
+                          String(option.id) === values.state
+                      )
+                      if (stateInput && stateOption) {
+                        stateInput.value = String(stateOption.id)
+                      }
+                      if (stateOption) {
+                        const pincodes = await getModuleFormLookups(
+                          module,
+                          'pincodes',
+                          {
+                            country_id: countryOption.id,
+                            state_name: stateOption.label
+                          }
+                        )
+                        setLookupOptions((current) => ({
+                          ...current,
+                          [`field:inventoryItem_${rowId}_zipcode`]: pincodes
+                        }))
+                        const pinInput = getInputForRow(rowId, 'zipcode')
+                        const pinOption = pincodes.find(
+                          (option) =>
+                            option.label === values.zipcode ||
+                            String(option.id) === values.zipcode
+                        )
+                        if (pinInput && pinOption) {
+                          pinInput.value = String(pinOption.id)
+                        }
+                      }
+                    }
+                  })
+                  .catch((error) => {
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Unable to load vendor details.'
+                    )
+                  })
+              }
+              if (
+                ((module === 'ar' &&
+                  (title === 'Invoice' || title === 'Proforma Invoice')) ||
+                  module === 'purchase') &&
+                field.name.toLowerCase() === 'item' &&
+                event.currentTarget.value
+              ) {
+                const selectedId = event.currentTarget.value
+
+                getModuleFormRecord('inventory', 'stock-items', selectedId)
+                  .then(async (record) => {
+                    const data = record.payload as unknown as Record<string, unknown>
+
+                    const setValue = (names: string[], value: unknown) => {
+                      if (value == null) return
+                      const target = itemFields.find((f) =>
+                        names.includes(f.name.toLowerCase().replace(/[^a-z0-9]/g, ''))
+                      )
+                      if (target) {
+                        const input = getInputForRow(rowId, target.name)
+                        if (input) input.value = String(value ?? '')
+                      }
+                    }
+
+                    setValue(
+                      ['description', 'itemdescription'],
+                      data.description ??
+                        data.nameOfItem ??
+                        data.name ??
+                        data.item_name
+                    )
+                    setValue(
+                      ['hsn', 'hsncode'],
+                      data.hsn_code ??
+                        data.hsn ??
+                        data.hsnSac
+                    )
+                    const unitValue = data.unitOfMeasurement ?? data.uom ?? data.unit
+                    const unitLabel = lookupOptions.units?.find(
+                      (option) => String(option.id) === String(unitValue)
+                    )?.label
+                    let resolvedUnit = unitLabel
+                    if (!resolvedUnit && unitValue != null) {
+                      try {
+                        const unit = await getModuleFormRecord(
+                          'inventory',
+                          'units',
+                          String(unitValue)
+                        )
+                        resolvedUnit = String(
+                          unit.payload.symbol ??
+                            unit.payload.formalName ??
+                            unitValue
+                        )
+                      } catch (error) {
+                        console.error('Unit fetch failed:', error)
+                      }
+                    }
+                    setValue(['uom', 'unitofmeasure'], resolvedUnit ?? unitValue)
+                    setValue(['rate', 'unitrate'], data.rate ?? data.sales_rate ?? data.price)
+                    setValue(['gst', 'taxrate', 'gstrate'], data.gstRate ?? data.gst_rate ?? data.tax_rate)
+                    setValue(['grandtotal', 'totalamount'], data.total_amount ?? data.amount)
+                  })
+                  .catch((error) => console.error('Stock item fetch failed:', error))
+              }
+              if (isIndentPage && field.name === 'item') {
+                setIndentItemSelections((current) => ({
+                  ...current,
+                  [rowId]: event.currentTarget.value
+                }))
+              }
+              if (isCandidateEnquiry && field.name === 'employmentType') {
+                setEmploymentType(event.currentTarget.value)
+              }
+            }}
+          >
+            <option value="" disabled>
+              Select {field.label.toLowerCase()}
+            </option>
+            {field.lookup
+              ? (lookupOptions[`field:${inputName}`] ?? lookupOptions[field.lookup])?.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))
+              : field.options?.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+          </select>
+        ) : field.type === 'textarea' ? (
+          <textarea
+            className="form-control"
+            id={inputId}
+            name={inputName}
+            required={field.required ?? !isCandidateEnquiry}
+            readOnly={field.readOnly}
+            defaultValue={
+              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
+                ? String(rowIndex + 1)
+                : field.defaultValue
+            }
+            rows={3}
+          />
+        ) : (
+          <input
+            className="form-control"
+            id={inputId}
+            name={inputName}
+            type={field.type ?? 'text'}
+            required={field.required ?? !isCandidateEnquiry}
+            readOnly={field.readOnly}
+            defaultValue={
+              field.name === 'serialNumber' && title === 'Invoice' && rowIndex != null
+                ? String(rowIndex + 1)
+                : field.defaultValue
+            }
+            onChange={(e) => {
+              const form = e.currentTarget.form
+if (form) {
+  calculateFormValues(form, title === 'Quotation')
+}
+  const input = e.currentTarget
+
+  const normalizedFieldName = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+if (
+  field.uppercase ||
+  normalizedFieldName.includes('pan') ||
+  normalizedFieldName.includes('gstin')
+) {
+  input.value = input.value.toUpperCase()
+}
+
+  if (['quantity', 'rate', 'gstRate'].includes(field.name)) {
+    const prefix = inputName.replace(/_(quantity|rate|gstRate|amount)$/, '')
+    const form = input.form
+
+    const quantity = Number(
+      (form?.elements.namedItem(`${prefix}_quantity`) as HTMLInputElement)?.value || 0
+    )
+    const rate = Number(
+      (form?.elements.namedItem(`${prefix}_rate`) as HTMLInputElement)?.value || 0
+    )
+
+    const amount = form?.elements.namedItem(`${prefix}_amount`) as HTMLInputElement
+    if (amount) amount.value = String(quantity * rate)
+  }
+}}
+
+          />
+        )}
+      </div>
+    )
+  }
+
+  const editRecord = (record: PageRecord) => {
+    if (isCandidateEnquiry && record.data) {
+      const pendingValues: Record<string, string> = {}
+      fields.forEach((field, index) => {
+        if (!dynamicFieldIndexes.has(index) && field.type !== 'file') {
+          pendingValues[field.name] = record.values[field.name] ?? ''
+        }
+      })
+
+      const qualificationDetails = Array.isArray(record.data.qualification_details)
+        ? record.data.qualification_details
+        : []
+      const qualificationIds = qualificationDetails.length
+        ? qualificationDetails.map(() => crypto.randomUUID())
+        : [crypto.randomUUID()]
+      qualificationDetails.forEach((item, index) => {
+        if (typeof item !== 'object' || item === null) return
+        const detail = item as Record<string, unknown>
+        const rowId = qualificationIds[index]
+        pendingValues[`qualification_${rowId}_highestQualification`] =
+          String(detail.highest_qualification ?? '')
+        pendingValues[`qualification_${rowId}_yearOfPassing`] =
+          String(detail.year_of_pass ?? '')
+        pendingValues[`qualification_${rowId}_attachDocuments`] =
+          String(detail.document ?? '')
+      })
+
+      const employmentDetails = Array.isArray(record.data.previous_employment_details)
+        ? record.data.previous_employment_details
+        : []
+      const employmentIds = employmentDetails.length
+        ? employmentDetails.map(() => crypto.randomUUID())
+        : [crypto.randomUUID()]
+      employmentDetails.forEach((item, index) => {
+        if (typeof item !== 'object' || item === null) return
+        const detail = item as Record<string, unknown>
+        const rowId = employmentIds[index]
+        const detailValues: Record<string, unknown> = {
+          previousEmployer: detail.employer_name,
+          previousDesignation: detail.position,
+          previousDepartment: detail.department,
+          previousWorkingFrom: detail.working_from,
+          previousRelievedOn: detail.relieved_on,
+          previousCTC: detail.ctc,
+          previousTakeHome: detail.take_home,
+          previousResponsibilities: detail.responsibilities,
+          previousEmployerDocuments: detail.documents
+        }
+        Object.entries(detailValues).forEach(([name, value]) => {
+          pendingValues[`previousEmployment_${rowId}_${name}`] = String(value ?? '')
+        })
+      })
+
+      setQualificationRows(qualificationIds.map((id) => ({ id })))
+      setPreviousEmploymentRows(employmentIds.map((id) => ({ id })))
+      setEmploymentType(record.values.employmentType ?? '')
+      setPendingFormValues(pendingValues)
+    } else if (isTravellingAdvance && record.data) {
+      const payload = record.data
+      setEmployeeCode(String(payload.employee_code ?? ''))
+      setEmployeeName(String(payload.employee_name ?? ''))
+      setDesignation(String(payload.designation ?? ''))
+      setDepartment(String(payload.department ?? ''))
+      setFromDate(String(payload.from_date ?? ''))
+      setToDate(String(payload.to_date ?? ''))
+      setPlaceToBeVisited(String(payload.place_to_be_visited ?? ''))
+      setPurpose(String(payload.purpose_of_visit ?? ''))
+      setOtherExpenseType(String(payload.other_expense_type ?? ''))
+      setOtherExpenseAmount(String(payload.other_expense_amount ?? ''))
+      const items = Array.isArray(payload.budget_items) ? payload.budget_items : []
+      const restoredBudgets = items.flatMap((item) => {
+        if (typeof item !== 'object' || item === null) return []
+        const detail = item as Record<string, unknown>
+        return [{
+          type: String(detail.type_of_budget ?? ''),
+          amount: String(detail.amount ?? '')
+        }]
+      })
+      setBudgets(restoredBudgets.length ? restoredBudgets : [{ type: '', amount: '' }])
+    } else {
+      const form = formRef.current
+      if (!form) return
+      // Load dependent lists for every address group before restoring saved selects.
+      void (async () => {
+        for (const countryField of fields.filter(field => geoKind(field) === 'country' && field.lookup)) {
+          const country = record.values[countryField.name] ?? ''
+          if (!country) continue
+          const stateField = geoField(countryField, 'state')
+          const pinField = geoField(countryField, 'pin')
+          await loadGeo(countryField, country,
+            stateField ? record.values[stateField.name] ?? '' : '',
+            pinField ? record.values[pinField.name] ?? '' : '')
+        }
+        // Select options now include saved state/PIN values.
+        setPendingFormValues(previous => ({ ...(previous ?? {}), ...record.values }))
+        window.setTimeout(() => {
+          for (const countryField of fields.filter(field => geoKind(field) === 'country')) {
+            selectSavedValue(countryField, record.values[countryField.name] ?? '')
+          }
+        }, 0)
+      })()
+      setConditionalValues(normalizeConditionalValues(fields, record.values, lookupOptions))
+      if (isInventoryDetailForm && record.data) {
+        const collectionName =
+          module === 'purchase' && title === 'Vendor'
+            ? 'addresses'
+            : 'items'
+        const storedItems = Array.isArray(record.data[collectionName])
+          ? record.data[collectionName].filter(
+              (item): item is Record<string, unknown> =>
+                typeof item === 'object' && item !== null
+            )
+          : []
+        const itemIds = storedItems.length
+          ? storedItems.map(() => crypto.randomUUID())
+          : [crypto.randomUUID()]
+        const itemValues: Record<string, string> = {}
+        const itemSelections: Record<string, string> = {}
+        storedItems.forEach((item, index) => {
+          itemFields.forEach((field) => {
+            const value = item[field.name]
+            itemValues[`inventoryItem_${itemIds[index]}_${field.name}`] =
+              value === null || value === undefined ? '' : String(value)
+          })
+          if (isIndentPage) {
+            itemSelections[itemIds[index]] = String(item.item ?? '')
+          }
+        })
+        void (async () => {
+          const countryField = itemFields.find(
+            (field) => geoKind(field) === 'country'
+          )
+          const stateField = countryField
+            ? itemFields.find(
+                (field) =>
+                  geoKind(field) === 'state' &&
+                  geoPrefix(field) === geoPrefix(countryField)
+              )
+            : undefined
+          const pinField = countryField
+            ? itemFields.find(
+                (field) =>
+                  geoKind(field) === 'pin' &&
+                  geoPrefix(field) === geoPrefix(countryField)
+              )
+            : undefined
+          for (let index = 0; index < storedItems.length; index += 1) {
+            const item = storedItems[index]
+            if (!countryField || !stateField?.lookup) continue
+            const country = String(item[countryField.name] ?? '')
+            if (!country) continue
+            const countryOption = lookupOptions[countryField.lookup ?? 'countries']?.find(
+              (option) =>
+                String(option.id) === country || option.label === country
+            )
+            const countryId = String(countryOption?.id ?? country)
+            const states = await getModuleFormLookups(
+              module,
+              stateField.lookup,
+              { country_id: countryId }
+            )
+            const state = String(item[stateField.name] ?? '')
+            const stateOption = states.find(
+              (option) =>
+                String(option.id) === state || option.label === state
+            )
+            let pincodes: ModuleFormLookup[] = []
+            if (pinField?.lookup && stateOption) {
+              pincodes = await getModuleFormLookups(
+                module,
+                pinField.lookup,
+                {
+                  country_id: countryId,
+                  state_name: stateOption.label
+                }
+              )
+            }
+            const rowId = itemIds[index]
+            setLookupOptions((current) => ({
+              ...current,
+              [`field:inventoryItem_${rowId}_${stateField.name}`]: states,
+              ...(pinField
+                ? {
+                    [`field:inventoryItem_${rowId}_${pinField.name}`]: pincodes
+                  }
+                : {})
+            }))
+          }
+        })()
+        setInventoryItemRows(itemIds.map((id) => ({ id })))
+        if (
+          module === 'purchase' &&
+          title === 'Vendor' &&
+          secondaryItemFieldsRef.current.length > 0
+        ) {
+          const storedBankAccounts = Array.isArray(record.data.bankAccounts)
+            ? record.data.bankAccounts.filter(
+                (item): item is Record<string, unknown> =>
+                  typeof item === 'object' && item !== null
+              )
+            : []
+          const bankIds = storedBankAccounts.length
+            ? storedBankAccounts.map(() => crypto.randomUUID())
+            : [crypto.randomUUID()]
+          const bankValues: Record<string, string> = {}
+          storedBankAccounts.forEach((item, index) => {
+            secondaryItemFieldsRef.current.forEach((field) => {
+              const value = item[field.name]
+              bankValues[`secondaryInventoryItem_${bankIds[index]}_${field.name}`] =
+                value === null || value === undefined ? '' : String(value)
+            })
+          })
+          setSecondaryInventoryItemRows(bankIds.map((id) => ({ id })))
+          setPendingFormValues((current) => ({
+            ...(current ?? record.values),
+            ...itemValues,
+            ...bankValues
+          }))
+          return
+        }
+        if (isIndentPage) setIndentItemSelections(itemSelections)
+        setPendingFormValues({ ...record.values, ...itemValues })
+      } else {
+        setPendingFormValues(record.values)
+      }
+      fields.forEach((field) => {
+        const input = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+          `[name="${field.name}"]`
+        )
+        if (input && !(input instanceof HTMLInputElement && input.type === 'file')) {
+          input.value = record.values[field.name] ?? ''
+        }
+      })
+      if (isOnEmployment) {
+        const storedHealthInsurance = record.values.healthInsurance ?? ''
+        let storedMembers: Record<string, unknown>[] = []
+        let legacyDetails = ''
+        try {
+          const parsed = JSON.parse(storedHealthInsurance)
+          if (Array.isArray(parsed)) {
+            storedMembers = parsed
+              .filter(
+                (item): item is Record<string, unknown> =>
+                  typeof item === 'object' && item !== null
+              )
+              .slice(0, 5)
+          } else if (typeof parsed === 'object' && parsed !== null) {
+            const payload = parsed as Record<string, unknown>
+            if (Array.isArray(payload.familyMembers)) {
+              storedMembers = payload.familyMembers
+                .filter(
+                  (item): item is Record<string, unknown> =>
+                    typeof item === 'object' && item !== null
+                )
+                .slice(0, 5)
+            }
+            if (typeof payload.legacyDetails === 'string') {
+              legacyDetails = payload.legacyDetails
+            }
+          } else {
+            legacyDetails = storedHealthInsurance
+          }
+        } catch {
+          legacyDetails = storedHealthInsurance
+        }
+
+        const memberIds = storedMembers.length
+          ? storedMembers.map(() => crypto.randomUUID())
+          : [crypto.randomUUID()]
+        setLegacyHealthInsuranceDetails(legacyDetails)
+        setHealthInsuranceMembers(
+          memberIds.map((id, index) => ({
+            id,
+            documentName: String(storedMembers[index]?.aadhaarDocument ?? '')
+          }))
+        )
+        const memberValues: Record<string, string> = {}
+        storedMembers.forEach((member, index) => {
+          memberValues[`healthInsurance_${memberIds[index]}_familyMemberName`] =
+            String(member.familyMemberName ?? '')
+          memberValues[`healthInsurance_${memberIds[index]}_relation`] =
+            String(member.relation ?? '')
+        })
+        setPendingFormValues(memberValues)
+      }
+    }
+
+    setEditingRecordId(record.id)
+    setError('')
+    setSuccessMessage('')
+    setSubmitMessage('')
+  }
+
+  const deletePurchaseRecordFromList = async (record: PageRecord) => {
+    if (!purchaseFormType || !window.confirm(`Delete this ${title.toLowerCase()} record?`)) {
+      return
+    }
+
+    setIsSaving(true)
+    setError('')
+    setSuccessMessage('')
+    try {
+      await deletePurchaseRecord(purchaseFormType, record.id)
+      setRecords((current) => current.filter((item) => item.id !== record.id))
+      if (editingRecordId === record.id) cancelEdit()
+      setSuccessMessage(`${title} deleted successfully.`)
+    } catch (deleteError) {
+      setError(
+        deleteError instanceof Error
+          ? `Unable to delete ${title}: ${deleteError.message}`
+          : `Unable to delete ${title}.`
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const deleteModuleRecordFromList = async (record: PageRecord) => {
+    if (!moduleFormResource || !window.confirm(`Delete this ${title.toLowerCase()} record?`)) {
+      return
+    }
+
+    setIsSaving(true)
+    setError('')
+    setSuccessMessage('')
+    try {
+      await deleteModuleFormRecord(module, moduleFormResource, record.id)
+      setRecords((current) => current.filter((item) => item.id !== record.id))
+      if (editingRecordId === record.id) cancelEdit()
+      setSuccessMessage(`${title} deleted successfully.`)
+    } catch (deleteError) {
+      setError(
+        deleteError instanceof Error
+          ? `Unable to delete ${title}: ${deleteError.message}`
+          : `Unable to delete ${title}.`
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const cancelEdit = () => {
+    setEditingRecordId(null)
+    setConditionalValues({})
+    setShowReview(false)
+    setSameAsConsignee(false)
+    setError('')
+    setSuccessMessage('')
+    setBudgets([{ type: '', amount: '' }])
+    setEmployeeCode('')
+    setEmployeeName('')
+    setDesignation('')
+    setDepartment('')
+    setFromDate('')
+    setToDate('')
+    setPlaceToBeVisited('')
+    setPurpose('')
+    setOtherExpenseType('')
+    setOtherExpenseAmount('')
+    if (isCandidateEnquiry) {
+      setQualificationRows([{ id: crypto.randomUUID() }])
+      setPreviousEmploymentRows([{ id: crypto.randomUUID() }])
+      setEmploymentType('')
+    }
+    if (isOnEmployment) {
+      setHealthInsuranceMembers([{ id: crypto.randomUUID(), documentName: '' }])
+      setLegacyHealthInsuranceDetails('')
+    }
+    if (isInventoryDetailForm) {
+      setInventoryItemRows([{ id: crypto.randomUUID() }])
+      if (isIndentPage) setIndentItemSelections({})
+    }
+    if (secondaryItemFields.length > 0) {
+      setSecondaryInventoryItemRows([{ id: crypto.randomUUID() }])
+    }
+    if (isIndentPage) {
+      indentConfirmedRef.current = false
+      setIndentSubmissionStarted(false)
+      setIndentReviewValues(null)
+    }
+    formRef.current?.reset()
+  }
+
+  const content = (
+    <>
+      {isTravellingAdvance ? (
+        <>
+          <div className="alert alert-info" role="status">
+            Fill in the travelling advance details and review them before submitting.
+          </div>
+
+          <form className="row g-3 mb-4" onSubmit={handleSubmit}>
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-employee-code">Employee Code</label>
+              <input
+                id="ta-employee-code"
+                className="form-control"
+                value={employeeCode}
+                onChange={(e) => {
+                  const code = e.target.value
+                  setEmployeeCode(code)
+                  setEmployeeName('')
+                  setDesignation('')
+                  setDepartment('')
+                  setLookupMessage('')
+
+                  if (code.trim()) {
+                    window.setTimeout(() => {
+                      void lookupEmployee(code)
+                    }, 400)
+                  }
+                }}
+                required
+              />
+              {lookupMessage && <small className="text-muted">{lookupMessage}</small>}
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-employee-name">Employee Name</label>
+              <input id="ta-employee-name" className="form-control" value={employeeName} readOnly required />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-designation">Designation</label>
+              <input id="ta-designation" className="form-control" value={designation} readOnly />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-department">Department</label>
+              <input id="ta-department" className="form-control" value={department} readOnly />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-from-date">From Date</label>
+              <input id="ta-from-date" className="form-control" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} required />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-to-date">To Date</label>
+              <input id="ta-to-date" className="form-control" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} required />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-place">Place to be Visited</label>
+              <input id="ta-place" className="form-control" value={placeToBeVisited} onChange={(e) => setPlaceToBeVisited(e.target.value)} required />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-purpose">Purpose of Visit</label>
+              <textarea id="ta-purpose" className="form-control" rows={2} value={purpose} onChange={(e) => setPurpose(e.target.value)} required />
+            </div>
+
+            <div className="col-12 mt-4">
+              <h2 className="h5 border-bottom pb-2">Type of Budget</h2>
+            </div>
+
+            {budgets.map((row, index) => (
+              <Fragment key={index}>
+                <div className="col-md-6">
+                  <label className="form-label">Budget Type {index + 1}</label>
+                  <input
+                    className="form-control"
+                    value={row.type}
+                    onChange={(e) => setBudgets((current) => current.map((item, i) => i === index ? { ...item, type: e.target.value } : item))}
+                    required
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label">Amount</label>
+                  <input
+                    className="form-control"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={row.amount}
+                    onChange={(e) => setBudgets((current) => current.map((item, i) => i === index ? { ...item, amount: e.target.value } : item))}
+                    required
+                  />
+                </div>
+                <div className="col-md-2 d-flex align-items-end">
+                  <button
+                    className="btn btn-outline-danger"
+                    type="button"
+                    disabled={budgets.length === 1}
+                    onClick={() => setBudgets((current) => current.filter((_, i) => i !== index))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </Fragment>
+            ))}
+
+            <div className="col-12">
+              <button className="btn btn-outline-primary" type="button" onClick={() => setBudgets((current) => [...current, { type: '', amount: '' }])}>
+                + Add Budget
+              </button>
+            </div>
+
+            <div className="col-12 mt-4">
+              <h2 className="h5 border-bottom pb-2">Other Expense</h2>
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-other-type">Other Expense Type</label>
+              <input id="ta-other-type" className="form-control" value={otherExpenseType} onChange={(e) => setOtherExpenseType(e.target.value)} />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-other-amount">Other Expense Amount</label>
+              <input id="ta-other-amount" className="form-control" type="number" min="0" step="0.01" value={otherExpenseAmount} onChange={(e) => setOtherExpenseAmount(e.target.value)} />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-total">Total Advance</label>
+              <input id="ta-total" className="form-control" value={totalAdvance.toFixed(2)} readOnly />
+            </div>
+
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="ta-words">Value in Words</label>
+              <input id="ta-words" className="form-control" value={totalWords} readOnly />
+            </div>
+
+            <div className="col-12">
+              <button className="btn btn-primary" type="submit">Review</button>
+              {editingRecordId && (
+                <button className="btn btn-secondary ms-2" type="button" onClick={cancelEdit}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {error && <div className="alert alert-danger" role="alert">{error}</div>}
+          {submitMessage && <div className="alert alert-info" role="status">{submitMessage}</div>}
+
+          {showReview && (
+            <div className="modal d-block" role="dialog" aria-modal="true" aria-labelledby="ta-review-title" style={{ background: 'rgba(0,0,0,0.45)' }}>
+              <div className="modal-dialog modal-lg modal-dialog-scrollable">
+                <div className="modal-content">
+                  <div className="modal-header">
+                    <h2 className="modal-title h5" id="ta-review-title">Review Travelling Advance</h2>
+                    <button className="btn-close" type="button" onClick={() => setShowReview(false)} aria-label="Close" />
+                  </div>
+                  <div className="modal-body">
+                    <p><strong>Employee Code:</strong> {employeeCode}</p>
+                    <p><strong>Employee Name:</strong> {employeeName}</p>
+                    <p><strong>Designation:</strong> {designation}</p>
+                    <p><strong>Department:</strong> {department}</p>
+                    <p><strong>From / To:</strong> {fromDate} — {toDate}</p>
+                    <p><strong>Place to be Visited:</strong> {placeToBeVisited}</p>
+                    <p><strong>Purpose:</strong> {purpose}</p>
+                    <h3 className="h6">Budget Items</h3>
+                    <table className="table table-sm table-striped">
+                      <thead><tr><th>Type</th><th>Amount</th></tr></thead>
+                      <tbody>
+                        {budgets.map((row, index) => (
+                          <tr key={index}><td>{row.type}</td><td>{Number(row.amount || 0).toFixed(2)}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p><strong>Other Expense:</strong> {otherExpenseType || '—'} — {(Number(otherExpenseAmount) || 0).toFixed(2)}</p>
+                    <p><strong>Total Advance:</strong> {totalAdvance.toFixed(2)}</p>
+                    <p><strong>Value in Words:</strong> {totalWords}</p>
+                  </div>
+                  <div className="modal-footer">
+                    <button className="btn btn-secondary" type="button" onClick={() => setShowReview(false)}>Back to Edit</button>
+                    <button className="btn btn-primary" type="button" disabled={submitting} onClick={submitTravellingAdvance}>
+                      {submitting ? 'Submitting...' : editingRecordId ? 'Confirm & Update' : 'Confirm & Submit'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="table-responsive">
+            <table className="table table-striped align-middle">
+              <thead><tr><th>Employee Code</th><th>Employee Name</th><th>Place</th><th>Total Advance</th><th>Value in Words</th><th>Actions</th></tr></thead>
+              <tbody>
+                {records.length === 0 ? (
+                  <tr><td className="text-center text-muted py-4" colSpan={6}>No travelling advance records have been added.</td></tr>
+                ) : records.map((record) => (
+                  <tr key={record.id}>
+                    <td>{record.values.employeeCode}</td>
+                    <td>{record.values.employeeName}</td>
+                    <td>{record.values.placeToBeVisited}</td>
+                    <td>{record.values.totalAdvance}</td>
+                    <td>{record.values.totalAdvanceWords}</td>
+                    <td><button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>Edit</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <>
+          {onSave || isHRRecordForm || isPurchaseRecordForm || isModuleRecordForm || isDesignationPage ? (
+            <div className="alert alert-info" role="status">
+              {isModuleRecordForm
+                ? 'This form loads and saves its records through the API.'
+                : isPurchaseRecordForm
+                ? `This form loads and saves its records through the Purchase API.`
+                : 'This form loads and saves its records through the HR API.'}
+            </div>
+          ) : (
+            <div className="alert alert-info" role="status">
+              {isCandidateEnquiry
+                ? 'Candidate Enquiry records are loaded from the database.'
+                : 'Entries on this page are held in the current browser session and are not saved to the database yet.'}
+            </div>
+          )}
+
+          {error && (
+            <div className="alert alert-danger" role="alert">
+              {error}
+            </div>
+          )}
+          {successMessage && (
+            <div className="alert alert-success" role="status">
+              {successMessage}
+            </div>
+          )}
+          {isLoadingRecords && (
+            <p className="text-muted" role="status">Loading {title.toLowerCase()} records…</p>
+          )}
+
+          <form ref={formRef} className="row g-3 mb-4" onSubmit={async (event) => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const formData = new FormData(form)
+            const formValueToString = async (value: FormDataEntryValue | null) => {
+              if (!(value instanceof File)) return String(value ?? '')
+              if (value.size === 0) return ''
+              if (isCandidateEnquiry) {
+                const uploadedFile = await uploadUserEnquiryFile(value)
+                return uploadedFile.path
+              }
+              if (module === 'gl' && moduleFormResource === 'cheque-ranges') {
+                return (await uploadModuleFormFile('gl', value)).path
+              }
+              if (module === 'inventory' && moduleFormResource === 'gate-entries') {
+                return (await uploadModuleFormFile('inventory', value)).path
+              }
+              return value.name
+            }
+
+            let values: Record<string, string>
+            try {
+              values = Object.fromEntries(
+                await Promise.all(
+                  Array.from(formData.entries()).map(async ([key, value]) => [
+                   key,
+                    key === 'employeeSignature' &&
+                    module === 'hr' &&
+                    title === 'On Employment' &&
+                    value instanceof File &&
+                    value.size > 0
+                      ? (await uploadModuleFormFile('hr', value)).path
+                      : await formValueToString(value)
+                  ])
+                )
+              ) as Record<string, string>
+            } catch (uploadError) {
+              setError(uploadError instanceof Error ? uploadError.message : `Unable to upload ${title} attachment.`)
+              return
+            }
+
+                          // Address columns are text; keep existing stored country labels rather than numeric lookup IDs.
+              if (module === 'ar' || module === 'purchase' || isModuleRecordForm) {
+                for (const field of fields.filter(candidate => geoKind(candidate) === 'country' && candidate.lookup)) {
+                  const selected = values[field.name]
+                  const option = lookupOptions[field.lookup!]?.find(item => String(item.id) === selected)
+                  if (option) values[field.name] = option.label
+                }
+              }
+              if (module === 'gl' && (title === 'Create HSN' || title === 'Create SAC')) {
+                const cgst = Number(values.cgstRate || 0)
+                const sgst = Number(values.sgstRate || 0)
+                values.igstRate = String(Number((cgst + sgst).toFixed(4)))
+              }
+
+if (module === 'gl' && moduleFormResource === 'tax-applicability') {
+              if (values.hsnSacApplicable === 'Not Applicable') {
+                values.hsnSacType = 'Not Applicable'
+              } else if (values.hsnSacApplicable === 'Applicable') {
+                values.hsnSacType =
+                  values.taxTypeSelection === 'HSN'
+                    ? 'Goods - HSN'
+                    : values.taxTypeSelection === 'SAC'
+                      ? 'Services - SAC'
+                      : ''
+              }
+            }
+
+            if (isOnEmployment) {
+              const familyMembers = await Promise.all(
+                healthInsuranceMembers.map(async (member) => ({
+                  familyMemberName: await formValueToString(
+                    formData.get(`healthInsurance_${member.id}_familyMemberName`)
+                  ),
+                  relation: await formValueToString(
+                    formData.get(`healthInsurance_${member.id}_relation`)
+                  ),
+                  aadhaarDocument:
+                    (await formValueToString(
+                      formData.get(`healthInsurance_${member.id}_aadhaarDocument`)
+                    )) || member.documentName
+                }))
+              )
+              const completedMembers = familyMembers.filter(
+                (member) =>
+                  member.familyMemberName.trim() ||
+                  member.relation.trim() ||
+                  member.aadhaarDocument
+              )
+
+              healthInsuranceMembers.forEach((member) => {
+                delete values[`healthInsurance_${member.id}_familyMemberName`]
+                delete values[`healthInsurance_${member.id}_relation`]
+                delete values[`healthInsurance_${member.id}_aadhaarDocument`]
+              })
+              values.healthInsurance = completedMembers.length
+                ? JSON.stringify(
+                    legacyHealthInsuranceDetails
+                      ? {
+                          familyMembers: completedMembers,
+                          legacyDetails: legacyHealthInsuranceDetails
+                        }
+                      : completedMembers
+                  )
+                : legacyHealthInsuranceDetails
+            }
+
+            // Collect multiple Qualification entries.
+            if (isCandidateEnquiry) {
+              values.qualificationDetails = JSON.stringify(
+                await Promise.all(
+                  qualificationRows.map(async (row) =>
+                    Object.fromEntries(
+                      await Promise.all(
+                        qualificationFields.map(async (field) => [
+                          field.name,
+                          await formValueToString(
+                            formData.get(`qualification_${row.id}_${field.name}`)
+                          )
+                        ])
+                      )
+                    )
+                  )
+                )
+              )
+
+              // Collect multiple Previous Employment entries.
+              values.previousEmploymentDetails = JSON.stringify(
+                await Promise.all(
+                  previousEmploymentRows.map(async (row) =>
+                    Object.fromEntries(
+                      await Promise.all(
+                        previousEmploymentFields.map(async (field) => [
+                          field.name,
+                          await formValueToString(
+                            formData.get(`previousEmployment_${row.id}_${field.name}`)
+                          )
+                        ])
+                      )
+                    )
+                  )
+                )
+              )
+            }
+
+            if (isCandidateEnquiry && editingRecordId) {
+              const original = records.find((record) => record.id === editingRecordId)?.data
+              const qualifications = Array.isArray(original?.qualification_details)
+                ? original.qualification_details.map((item) =>
+                    typeof item === 'object' && item !== null
+                      ? item as Record<string, unknown>
+                      : {}
+                  )
+                : []
+              const previousEmployments = Array.isArray(original?.previous_employment_details)
+                ? original.previous_employment_details.map((item) =>
+                    typeof item === 'object' && item !== null
+                      ? item as Record<string, unknown>
+                      : {}
+                  )
+                : []
+
+              values.attachDocuments ||= String(original?.highest_qualification_document ?? '')
+              values.employerDocuments ||= String(original?.employer_documents ?? '')
+              values.qualificationDetails = JSON.stringify(
+                (JSON.parse(values.qualificationDetails) as Record<string, string>[]).map(
+                  (detail, index) => ({
+                    ...detail,
+                    attachDocuments: detail.attachDocuments || String(qualifications[index]?.document ?? '')
+                  })
+                )
+              )
+              values.previousEmploymentDetails = JSON.stringify(
+                (JSON.parse(values.previousEmploymentDetails) as Record<string, string>[]).map(
+                  (detail, index) => ({
+                    ...detail,
+                    previousEmployerDocuments:
+                      detail.previousEmployerDocuments || String(previousEmployments[index]?.documents ?? '')
+                  })
+                )
+              )
+            }
+
+            if (isInventoryDetailForm) {
+              const collectionName =
+                module === 'purchase' && title === 'Vendor'
+                  ? 'addresses'
+                  : 'items'
+              values.items = JSON.stringify(
+                inventoryItemRows.map((row) =>
+                  Object.fromEntries(
+                    itemFields.map((field) => [
+                      field.name,
+                      formData.get(`inventoryItem_${row.id}_${field.name}`) ?? ''
+                    ])
+                  )
+                )
+              )
+              inventoryItemRows.forEach((row) => {
+                itemFields.forEach((field) => {
+                  delete values[`inventoryItem_${row.id}_${field.name}`]
+                })
+              })
+              if (collectionName === 'addresses') {
+                values.addresses = values.items
+                delete values.items
+              }
+              if (
+                module === 'purchase' &&
+                ['Purchase Order', 'Quotation Comparison'].includes(title) &&
+                inventoryItemRows[0]
+              ) {
+                for (const field of itemFieldsRef.current) {
+                  if (
+                    ['item', 'description', 'quantity', 'uom', 'rate', 'amount', 'totalAmount']
+                      .includes(field.name)
+                  ) {
+                    values[field.name] =
+                      formData.get(
+                        `inventoryItem_${inventoryItemRows[0].id}_${field.name}`
+                      )?.toString() ?? ''
+                  }
+                }
+                if (title === 'Quotation Comparison') {
+                  for (const fieldName of [
+                    'vendorname',
+                    'streetNumber',
+                    'streetName',
+                    'city',
+                    'state',
+                    'country',
+                    'zipcode'
+                  ]) {
+                    values[fieldName] =
+                      formData.get(
+                        `inventoryItem_${inventoryItemRows[0].id}_${fieldName}`
+                      )?.toString() ?? ''
+                  }
+                }
+              }
+            }
+
+            if (
+              module === 'purchase' &&
+              title === 'Vendor' &&
+              secondaryItemFieldsRef.current.length > 0
+            ) {
+              values.bankAccounts = JSON.stringify(
+                secondaryInventoryItemRows.map((row) =>
+                  Object.fromEntries(
+                    secondaryItemFieldsRef.current.map((field) => [
+                      field.name,
+                      formData.get(`secondaryInventoryItem_${row.id}_${field.name}`) ?? ''
+                    ])
+                  )
+                )
+              )
+              secondaryInventoryItemRows.forEach((row) => {
+                secondaryItemFieldsRef.current.forEach((field) => {
+                  delete values[`secondaryInventoryItem_${row.id}_${field.name}`]
+                })
+              })
+            }
+
+            if (
+              module === 'inventory' &&
+              moduleFormResource === 'gate-entries' &&
+              editingRecordId &&
+              !values.scanCopy
+            ) {
+              const original = records.find((record) => record.id === editingRecordId)?.data
+              values.scanCopy = String(original?.scan_copy_path ?? '')
+            }
+
+            if (isIndentPage) {
+              if (!indentConfirmedRef.current) {
+                setIndentReviewValues(values)
+                return
+              }
+              const now = new Date()
+              values.indentDate = localDateValue(now)
+              values.indentTime = localTimeValue(now)
+            }
+
+            setError('')
+            setSuccessMessage('')
+            let savedEnquiry: UserEnquiryRecord | undefined
+            let savedHRForm: HRFormRecord | undefined
+            let savedPurchaseForm: PurchaseFormRecord | undefined
+            let savedModuleForm: ModuleFormRecord | undefined
+            let savedDesignation: DesignationRecord | undefined
+            let savedCompanyHoliday: CompanyHolidayRecord | undefined
+            let savedSalaryDetails: SalaryDetailsRecord | undefined
+            if (onSave || isCandidateEnquiry || hrFormType || purchaseFormType || isModuleRecordForm || isDesignationPage) {
+              setIsSaving(true)
+              try {
+                if (isCandidateEnquiry) {
+                  savedEnquiry = editingRecordId
+                    ? await updateUserEnquiry(editingRecordId, values)
+                    : await submitUserEnquiry(values)
+                } else if (isDesignationPage) {
+                  if (editingRecordId) throw new Error('Editing designations is not supported.')
+                  savedDesignation = await createDesignation({
+                    designationCode: values.designationCode,
+                    designation: values.designation,
+                    department: values.department,
+                    reportingHead: values.reportingHead,
+                    responsibilities: values.responsibilities,
+                    description: values.description
+                  })
+                } else if (isCompanyHolidayPage) {
+                  const payload = {
+                    holidayName: values.holidayName,
+                    holidayDate: values.holidayDate,
+                    location: values.location,
+                    holidayType: values.holidayType,
+                    description: values.description
+                  }
+                  savedCompanyHoliday = editingRecordId
+                    ? await updateCompanyHoliday(editingRecordId, payload)
+                    : await createCompanyHoliday(payload)
+                } else if (isSalaryStructurePage) {
+                  const payload = salaryDetailsPayload(values)
+                  savedSalaryDetails = editingRecordId
+                    ? await updateSalaryDetails(editingRecordId, payload)
+                    : await createSalaryDetails(payload)
+                } else if (hrFormType) {
+                  savedHRForm = editingRecordId
+                    ? await updateHRFormRecord(hrFormType, editingRecordId, values)
+                    : await createHRFormRecord(hrFormType, values)
+                } else if (purchaseFormType) {
+                  savedPurchaseForm = editingRecordId
+                    ? await updatePurchaseRecord(purchaseFormType, editingRecordId, values)
+                    : await createPurchaseRecord(purchaseFormType, values)
+                } else if (moduleFormResource) {
+                  savedModuleForm = editingRecordId
+                    ? await updateModuleFormRecord(module, moduleFormResource, editingRecordId, values)
+                    : await createModuleFormRecord(module, moduleFormResource, values)
+                } else {
+                  await onSave?.(values)
+                }
+              } catch (saveError) {
+                if (isIndentPage) indentConfirmedRef.current = false
+                if (isIndentPage) setIndentSubmissionStarted(false)
+                setError(saveError instanceof Error ? saveError.message : `Unable to save ${title}.`)
+                setIsSaving(false)
+                return
+              }
+              setIsSaving(false)
+            }
+
+            if (isCandidateEnquiry && savedEnquiry) {
+              const savedRecord = mapCandidateEnquiryRecord(savedEnquiry, records.length)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+            } else if (isDesignationPage && savedDesignation) {
+              const savedRecord = mapDesignationRecord(savedDesignation)
+              setRecords((current) => [...current, savedRecord])
+              setSuccessMessage(`${title} saved successfully.`)
+            } else if (isCompanyHolidayPage && savedCompanyHoliday) {
+              const savedRecord = mapCompanyHolidayRecord(savedCompanyHoliday)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
+              )
+            } else if (isSalaryStructurePage && savedSalaryDetails) {
+              const savedRecord = mapSalaryDetailsRecord(
+                savedSalaryDetails,
+                records.length,
+                values.employeeName
+              )
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
+              )
+            } else if (hrFormType && savedHRForm) {
+              const savedRecord = mapHRFormRecord(savedHRForm, records.length)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+            } else if (purchaseFormType && savedPurchaseForm) {
+              const savedRecord = mapPurchaseFormRecord(savedPurchaseForm, records.length)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
+              )
+            } else if (moduleFormResource && savedModuleForm) {
+              if (isStockItemPage) {
+                try {
+                  const refreshed = await Promise.all(
+                    ['hsn-sac-masters', 'stock-item-descriptions', 'gst-rates']
+                      .map(async (lookup) => [
+                        lookup,
+                        await getModuleFormLookups(module, lookup)
+                      ] as const)
+                  )
+                  setLookupOptions((current) => ({
+                    ...current,
+                    ...Object.fromEntries(refreshed)
+                  }))
+                } catch (lookupError) {
+                  setError(
+                    lookupError instanceof Error
+                      ? `Stock Item saved, but its lists could not be refreshed: ${lookupError.message}`
+                      : 'Stock Item saved, but its lists could not be refreshed.'
+                  )
+                }
+              }
+              const savedRecord = mapModuleFormRecord(savedModuleForm, records.length)
+              setRecords((current) =>
+                editingRecordId
+                  ? current.map((record) =>
+                      record.id === editingRecordId ? savedRecord : record
+                    )
+                  : [...current, savedRecord]
+              )
+              setSuccessMessage(
+                editingRecordId
+                  ? `${title} updated successfully.`
+                  : `${title} saved successfully.`
+              )
+            } else {
+              setRecords((current) => [
+                ...current,
+                { id: crypto.randomUUID(), values }
+              ])
+            }
+            setEditingRecordId(null)
+            if (isIndentPage) {
+              indentConfirmedRef.current = false
+              setIndentSubmissionStarted(false)
+              setIndentReviewValues(null)
+            }
+            form.reset()
+            setConditionalValues({})
+
+            if (isCandidateEnquiry) {
+              setQualificationRows([{ id: crypto.randomUUID() }])
+              setPreviousEmploymentRows([{ id: crypto.randomUUID() }])
+              setEmploymentType('')
+            }
+            if (isOnEmployment) {
+              setHealthInsuranceMembers([{ id: crypto.randomUUID(), documentName: '' }])
+              setLegacyHealthInsuranceDetails('')
+            }
+            if (isInventoryDetailForm) {
+              setInventoryItemRows([{ id: crypto.randomUUID() }])
+              if (isIndentPage) setIndentItemSelections({})
+            }
+          }}>
+            {fields.map((field, index) => {
+              if (field.afterItems) return null
+              if (field.hidden) {
+                return (
+                  <input
+                    key={field.name}
+                    type="hidden"
+                    name={field.name}
+                    defaultValue={field.defaultValue}
+                  />
+                )
+              }
+              if (!isFieldVisible(field, conditionalValues, fields, lookupOptions)) return null
+
+              if (isOnEmployment && field.name === 'healthInsurance') {
+                return (
+                  <Fragment key="health-insurance-details">
+                    <div className="col-12">
+                      <h2 className="h5 border-bottom pb-2 mb-0">
+                        Health Insurance Details
+                      </h2>
+                    </div>
+
+                    {legacyHealthInsuranceDetails && (
+                      <div className="col-12">
+                        <div className="alert alert-secondary mb-0">
+                          Previously saved details: {legacyHealthInsuranceDetails}
+                        </div>
+                      </div>
+                    )}
+
+                    {healthInsuranceMembers.map((member, memberIndex) => (
+                      <div className="col-12" key={member.id}>
+                        <div className="border rounded p-3">
+                          <div className="d-flex justify-content-between align-items-center mb-3">
+                            <strong>Family Member {memberIndex + 1}</strong>
+                            <button
+                              className="btn btn-outline-danger btn-sm"
+                              type="button"
+                              onClick={() =>
+                                setHealthInsuranceMembers((current) =>
+                                  current.filter((item) => item.id !== member.id)
+                                )
+                              }
+                            >
+                              Remove
+                            </button>
+                          </div>
+
+                          <div className="row g-3">
+                            <div className="col-md-6">
+                              <label
+                                className="form-label"
+                                htmlFor={`health-insurance-${member.id}-name`}
+                              >
+                               Name
+                              </label>
+                              <input
+                                className="form-control"
+                                id={`health-insurance-${member.id}-name`}
+                                name={`healthInsurance_${member.id}_familyMemberName`}
+                              />
+                            </div>
+
+                            <div className="col-md-6">
+                              <label
+                                className="form-label"
+                                htmlFor={`health-insurance-${member.id}-relation`}
+                              >
+                                Relation
+                              </label>
+                              <input
+                                className="form-control"
+                                id={`health-insurance-${member.id}-relation`}
+                                name={`healthInsurance_${member.id}_relation`}
+                              />
+                            </div>
+
+                            <div className="col-md-6">
+                              <label
+                                className="form-label"
+                                htmlFor={`health-insurance-${member.id}-document`}
+                              >
+                                Aadhaar Document Upload
+                              </label>
+                              <input
+                                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                                className="form-control"
+                                id={`health-insurance-${member.id}-document`}
+                                name={`healthInsurance_${member.id}_aadhaarDocument`}
+                                type="file"
+                                onChange={(event) => {
+                                  const documentName = event.currentTarget.files?.[0]?.name ?? ''
+                                  setHealthInsuranceMembers((current) =>
+                                    current.map((item) =>
+                                      item.id === member.id
+                                        ? { ...item, documentName }
+                                        : item
+                                    )
+                                  )
+                                }}
+                              />
+                              {member.documentName && (
+                                <div className="form-text">
+                                  {member.documentName}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {healthInsuranceMembers.length < 5 && (
+                      <div className="col-12">
+                        <button
+                          className="btn btn-outline-primary"
+                          type="button"
+                          onClick={() =>
+                            setHealthInsuranceMembers((current) =>
+                              current.length < 5
+                                ? [...current, { id: crypto.randomUUID(), documentName: '' }]
+                                : current
+                            )
+                          }
+                        >
+                          + Add Member
+                        </button>
+                      </div>
+                    )}
+                  </Fragment>
+                )
+              }
+
+              if (
+                isCandidateEnquiry &&
+                employmentType === 'Fresher' &&
+                (currentEmploymentIndexes.has(index) ||
+                  index === previousEmploymentStart)
+              ) {
+                return null
+              }
+
+              if (dynamicFieldIndexes.has(index)) {
+                if (index === qualificationStart) {
+                  return (
+                    <Fragment key="qualification-section">
+                      <div className="col-12 mt-2">
+                        <h2 className="h5 border-bottom pb-2 mb-0">
+                          Qualification
+                        </h2>
+                      </div>
+
+                      {qualificationRows.map((row, rowIndex) => (
+                        <Fragment key={row.id}>
+                          <div className="col-12">
+                            <div className="d-flex justify-content-between align-items-center">
+                              <strong>Qualification {rowIndex + 1}</strong>
+
+                              {qualificationRows.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline-danger btn-sm"
+                                  onClick={() =>
+                                    setQualificationRows((current) =>
+                                      current.filter((item) => item.id !== row.id)
+                                    )
+                                  }
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {qualificationFields.map((item) =>
+                            renderDynamicField(item, row.id, 'qualification')
+                          )}
+                        </Fragment>
+                      ))}
+
+                      <div className="col-12">
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary"
+                          onClick={() =>
+                            setQualificationRows((current) => [
+                              ...current,
+                              { id: crypto.randomUUID() }
+                            ])
+                          }
+                        >
+                          + Add Qualification
+                        </button>
+                      </div>
+                    </Fragment>
+                  )
+                }
+
+                if (index === previousEmploymentStart) {
+                  return (
+                    <Fragment key="previous-employment-section">
+                      <div className="col-12 mt-4">
+                        <h2 className="h5 border-bottom pb-2 mb-0">
+                          Previous Employment Details
+                        </h2>
+                      </div>
+
+                      {previousEmploymentRows.map((row, rowIndex) => (
+                        <Fragment key={row.id}>
+                          <div className="col-12">
+                            <div className="d-flex justify-content-between align-items-center">
+                              <strong>
+                                Previous Employment {rowIndex + 1}
+                              </strong>
+
+                              {previousEmploymentRows.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline-danger btn-sm"
+                                  onClick={() =>
+                                    setPreviousEmploymentRows((current) =>
+                                      current.filter((item) => item.id !== row.id)
+                                    )
+                                  }
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {previousEmploymentFields.map((item) =>
+                            renderDynamicField(
+                              item,
+                              row.id,
+                              'previousEmployment'
+                            )
+                          )}
+                        </Fragment>
+                      ))}
+
+                      <div className="col-12">
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary"
+                          onClick={() =>
+                            setPreviousEmploymentRows((current) => [
+                              ...current,
+                              { id: crypto.randomUUID() }
+                            ])
+                          }
+                        >
+                          + Add Previous Employment
+                        </button>
+                      </div>
+                    </Fragment>
+                  )
+                }
+
+                return null
+              }
+
+              return (
+                <Fragment key={`${field.name}-${index}`}>
+                  {field.section && (
+                    <div className="col-12 mt-2">
+                      <h2 className="h5 border-bottom pb-2 mb-0">{field.section}</h2>
+                    </div>
+                  )}
+                  {module === 'ar' && (title === 'Invoice' || title === 'Proforma Invoice') && field.name === 'buyer' && (
+                    <div className="col-12 form-check ms-2">
+                      <input id={`${fieldIdPrefix}-same-as-consignee`} className="form-check-input"
+                        type="checkbox" checked={sameAsConsignee}
+                        onChange={event => {
+                          setSameAsConsignee(event.currentTarget.checked)
+                          if (event.currentTarget.checked) copyConsigneeToBuyer()
+                        }} />
+                      <label className="form-check-label" htmlFor={`${fieldIdPrefix}-same-as-consignee`}>
+                        Same as Consignee
+                      </label>
+                    </div>
+                  )}
+                  <div className={field.columnClass ?? 'col-md-6'}>
+                    <label
+                      className="form-label"
+                      htmlFor={`${fieldIdPrefix}-${field.name}-${index}`}
+                    >
+                      {field.label}
+                    </label>
+
+                    {field.type === 'select' ? (
+                      <select
+                        className="form-select"
+                        id={`${fieldIdPrefix}-${field.name}-${index}`}
+                        name={field.name}
+                        required={field.required ?? !isCandidateEnquiry}
+                        disabled={field.readOnly}
+                        defaultValue=""
+                        onMouseEnter={async (event) => {
+                          if (!field.copyOnHover) return
+                          const value = event.currentTarget.value
+                          if (!value) return
+                          try {
+                            await navigator.clipboard.writeText(value)
+                            setSuccessMessage('Copied')
+                          } catch {
+                            setError('Unable to copy PAN. Please copy it manually.')
+                          }
+                        }}
+                        onChange={async (event) => {
+                          const value = event.currentTarget.value
+                          const kind = geoKind(field)
+                          const countryField =
+                            kind === 'country'
+                              ? field
+                              : geoField(field, 'country')
+                          const stateField = geoField(field, 'state')
+                          const pinField = geoField(field, 'pin')
+                          if (kind === 'country' && stateField) {
+                            const requestKey = field.name
+                            geoRequests.current[requestKey] = (geoRequests.current[requestKey] ?? 0) + 1
+                            if (formInput(stateField.name)) formInput(stateField.name)!.value = ''
+                            if (pinField && formInput(pinField.name)) formInput(pinField.name)!.value = ''
+                            setLookupOptions(current => ({
+                              ...current, [`field:${stateField.name}`]: [],
+                              ...(pinField ? { [`field:${pinField.name}`]: [] } : {})
+                            }))
+                            await loadGeo(field, value, '', '')
+                          }
+                          if (kind === 'state' && countryField && pinField?.lookup) {
+                            if (formInput(pinField.name)) formInput(pinField.name)!.value = ''
+                            setLookupOptions(current => ({ ...current, [`field:${pinField.name}`]: [] }))
+                            const countryValue = String(formInput(countryField.name)?.value ?? '')
+                            if (countryValue) {
+                              await loadGeo(countryField, countryValue, value, '')
+                            }
+                          }
+                          if (
+                            module === 'purchase' &&
+                            field.name === 'vendorname'
+                          ) {
+                            await fillPurchaseVendor(value)
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Advance Requisition' &&
+                            field.name === 'purchaseOrderNumber'
+                          ) {
+                            await fillPurchaseOrder(value)
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Purchase Order' &&
+                            field.name === 'indentNumber'
+                          ) {
+                            const indent = await getModuleFormRecord(
+                              'inventory',
+                              'indents',
+                              value
+                            )
+                            const dateInput = formInput('indentDate')
+                            if (dateInput) {
+                              const indentDate = indent.payload.indentDate
+                              dateInput.value =
+                                typeof indentDate === 'string'
+                                  ? indentDate.slice(0, 10)
+                                  : String(indentDate ?? '')
+                            }
+                          }
+                          if (
+                            module === 'purchase' &&
+                            title === 'Purchase Order' &&
+                            field.name === 'quotationNumber'
+                          ) {
+                            const quotation = (
+                              await getPurchaseRecords('quotation-comparisons')
+                            ).find(
+                              (record) => String(record.id) === value
+                            )
+                            const dateInput = formInput('quotationDate')
+                            if (dateInput && quotation) {
+                              const quotationDate = quotation.payload.quotationDate
+                              dateInput.value =
+                                typeof quotationDate === 'string'
+                                  ? quotationDate.slice(0, 10)
+                                  : String(quotationDate ?? '')
+                            }
+                          }
+                          if (module === 'ar' && (title === 'Invoice' || title === 'Proforma Invoice')) {
+                            if (field.name === 'consignee' || field.name === 'buyer') {
+                              await fillCustomer(field.name, value)
+                            }
+                          }
+                          if (module === 'ar' && title === 'Quotation' && field.name === 'customer') {
+                            await fillCustomer('customer', value)
+                          }
+                          if (sameAsConsignee && module === 'ar' &&
+                              (title === 'Invoice' || title === 'Proforma Invoice') &&
+                              field.name.startsWith('consignee')) copyConsigneeToBuyer()
+                          if (field.actionOption && value === '__action__') {
+                            event.currentTarget.value = ''
+                            field.actionOption.onSelect()
+                            return
+                          }
+                          setConditionalValues((current) =>
+                            normalizeConditionalValues(fields, {
+                              ...current,
+                              [field.name]: value
+                            }, lookupOptions)
+                          )
+                          if (isStockItemPage && field.name === 'hsnSac') {
+                            const selected = lookupOptions['hsn-sac-masters']?.find(
+                              (option) => String(option.id) === value
+                            )
+                            const descriptionInput = formRef.current?.querySelector<
+                              HTMLInputElement | HTMLSelectElement
+                            >('[name="description"]')
+                            const gstInput = formRef.current?.querySelector<
+                              HTMLInputElement | HTMLSelectElement
+                            >('[name="gstRate"]')
+                            if (descriptionInput && selected?.description !== undefined) {
+                              descriptionInput.value = String(selected.description ?? '')
+                            }
+                            if (gstInput && selected?.gstRate !== undefined) {
+                              const gstValue = String(selected.gstRate ?? '')
+                              if (gstInput instanceof HTMLSelectElement) {
+                                const matchingOption = Array.from(gstInput.options).find(
+                                  (option) => Number(option.value) === Number(gstValue)
+                                )
+                                gstInput.value = matchingOption?.value ?? ''
+                              } else {
+                                gstInput.value = gstValue
+                              }
+                            }
+                          }
+                          if (
+  module === 'ar' &&
+  ['Invoice', 'Proforma Invoice', 'Quotation'].includes(title) &&
+  ['customer', 'consignee'].includes(field.name)
+) {
+                            const selectedCustomer = (
+                              lookupOptions[`field:${field.name}`] ??
+                              lookupOptions[field.lookup ?? 'customers']
+                            )?.find((option) => String(option.id) === value)
+                            console.log('CUSTOMER DATA:', selectedCustomer)
+
+                            const addressFields = [
+                              'streetNumber',
+                              'streetName',
+                              'city',
+                              'state',
+                              'country',
+                              'pin',
+                              'region'
+                            ]
+
+                            addressFields.forEach((name) => {
+                              const input = formRef.current?.querySelector<
+                                HTMLInputElement | HTMLSelectElement
+                              >(`[name="${name}"]`)
+
+                              const customerValue = (
+  selectedCustomer as (ModuleFormLookup & Record<string, unknown>) | undefined
+)?.[name]
+
+                              if (input && customerValue !== undefined) {
+                                input.value = String(customerValue ?? '')
+                              }
+                            })
+                          }
+                          onFieldChange?.(field.name, value)
+                        }}
+                      >
+                        <option value="" disabled>
+                          Select {field.label.toLowerCase()}
+                        </option>
+                        {field.actionOption && (
+                          <option value="__action__">{field.actionOption.label}</option>
+                        )}
+                        {field.lookup
+                          ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])
+                              ?.filter((option) =>
+                                field.lookup !== 'hsn-sac-masters' ||
+                                String(option.id).startsWith(
+                                  `${conditionalValues.hsnSacType ?? ''}:`
+                                )
+                              )
+                              .map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label}
+                              </option>
+                            ))
+                          : field.options?.map((option) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                      </select>
+                    ) : field.type === 'textarea' ? (
+                      <textarea
+                        className="form-control"
+                        id={`${fieldIdPrefix}-${field.name}-${index}`}
+                        name={field.name}
+                        required={field.required ?? !isCandidateEnquiry}
+                        readOnly={field.readOnly}
+                        rows={3}
+                      />
+                    ) : (
+                      <input
+                        className="form-control"
+                        id={`${fieldIdPrefix}-${field.name}-${index}`}
+                        name={field.name}
+                        type={field.type ?? 'text'}
+                        required={field.required ?? !isCandidateEnquiry}
+                          readOnly={field.readOnly || (module === 'gl' && (title === 'Create HSN' || title === 'Create SAC') && field.name === 'igstRate')}
+                          defaultValue={field.defaultValue}
+                        onMouseEnter={async (event) => {
+                          if (!field.copyOnHover) return
+                          const value = event.currentTarget.value
+                          if (!value) return
+                          try {
+                            await navigator.clipboard.writeText(value)
+                            setSuccessMessage('Copied')
+                          } catch {
+                            setError('Unable to copy PAN. Please copy it manually.')
+                          }
+                        }}
+                        onChange={async (e) => {
+  if (
+    module === 'purchase' &&
+    title === 'Quotation Comparison' &&
+    field.name === 'quotationDocument'
+  ) {
+    const file = e.currentTarget.files?.[0]
+    if (file) {
+      try {
+        let text = ''
+        if (/\.(jpg|jpeg|png)$/i.test(file.name)) {
+          const worker = await createWorker('eng')
+          const result = await worker.recognize(file)
+          text = result.data.text
+          await worker.terminate()
+        } else {
+          text = await extractQuotationDocument(file)
+        }
+        const extracted = quotationExtractValues(text)
+        for (const name of Object.keys(extracted)) {
+          const value = extracted[name]
+          if (!value) continue
+          const input = formInput(name)
+          if (input) input.value = value
+          const row = inventoryItemRows[0]
+          if (row) {
+            const itemInput = getInputForRow(row.id, name)
+            if (itemInput) itemInput.value = value
+          }
+        }
+        setSuccessMessage('Document read. Review extracted values before saving.')
+      } catch (error) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : 'Quotation document could not be read.'
+        )
+      }
+    }
+  }
+  const normalizedFieldName = field.name.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+  if (
+    field.uppercase ||
+    normalizedFieldName.includes('pan') ||
+    normalizedFieldName.includes('gstin')
+  ) {
+      e.currentTarget.value = e.currentTarget.value.toUpperCase()
+    }
+    if (
+      module === 'gl' &&
+      (title === 'Create HSN' || title === 'Create SAC') &&
+      (field.name === 'cgstRate' || field.name === 'sgstRate')
+    ) {
+      const form = e.currentTarget.form
+      const cgst = Number((form?.elements.namedItem('cgstRate') as HTMLInputElement | null)?.value || 0)
+      const sgst = Number((form?.elements.namedItem('sgstRate') as HTMLInputElement | null)?.value || 0)
+      const igst = form?.elements.namedItem('igstRate') as HTMLInputElement | null
+      if (igst) igst.value = String(Number((cgst + sgst).toFixed(4)))
+    }
+    if (sameAsConsignee && module === 'ar' &&
+        (title === 'Invoice' || title === 'Proforma Invoice') &&
+        field.name.startsWith('consignee')) copyConsigneeToBuyer()
+      onFieldChange?.(field.name, e.currentTarget.value)
+  }}
+                        />
+                    )}
+                  </div>
+                </Fragment>
+              )
+            })}
+            {isInventoryDetailForm && (
+  <Fragment>
+    <div className="col-12 mt-2">
+      <h2 className="h5 border-bottom pb-2 mb-0">
+        {itemSectionTitle}
+      </h2>
+    </div>
+
+              {isInventoryDetailForm && (
+  <Fragment>
+    
+
+    {inventoryItemRows.map((row, rowIndex) => (
+      <Fragment key={row.id}>
+        <div className="col-12">
+          <div className="d-flex justify-content-between align-items-center">
+            <strong>Item {rowIndex + 1}</strong>
+
+            {inventoryItemRows.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm"
+                onClick={() => {
+                  setInventoryItemRows((current) =>
+                    current.filter((item) => item.id !== row.id)
+                  )
+
+                  if (isProformaInvoice) {
+                    const remainingTotal = inventoryItemRows
+                      .filter((item) => item.id !== row.id)
+                      .reduce(
+                        (total, item) =>
+                          total + Number(
+                            getInputForRow(item.id, 'totalAmount')?.value || 0
+                          ),
+                        0
+                      )
+                    setProformaGrandTotal(Number(remainingTotal.toFixed(2)))
+                  }
+
+                  if (isIndentPage) {
+                    setIndentItemSelections((current) => {
+                      const next = { ...current }
+                      delete next[row.id]
+                      return next
+                    })
+                  }
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+
+        {itemFields.map((field) =>
+          renderDynamicField(field, row.id, 'inventoryItem', rowIndex)
+        )}
+      </Fragment>
+    ))}
+
+    <div className="col-12">
+      
+    </div>
+  </Fragment>
+)}
+
+    <div className="col-12">
+      <button
+        type="button"
+        className="btn btn-outline-primary"
+        onClick={() =>
+          setInventoryItemRows((current) => [
+            ...current,
+            { id: crypto.randomUUID() }
+          ])
+        }
+      >
+        {itemAddLabel}
+      </button>
+    </div>
+  </Fragment>
+)}
+            {fields.filter((field) => field.afterItems).map((field, index) => (
+              <div className={field.columnClass ?? 'col-md-6'} key={`after-items-${field.name}-${index}`}>
+                <label className="form-label" htmlFor={`${fieldIdPrefix}-${field.name}-after-items`}>
+                  {field.label}
+                </label>
+                {field.type === 'select' ? (
+                  <select
+                    className="form-select"
+                    id={`${fieldIdPrefix}-${field.name}-after-items`}
+                    name={field.name}
+                    required={field.required ?? !isCandidateEnquiry}
+                    defaultValue=""
+                  >
+                    <option value="" disabled>
+                      Select {field.label.toLowerCase()}
+                    </option>
+                    {field.options?.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="form-control"
+                    id={`${fieldIdPrefix}-${field.name}-after-items`}
+                    name={field.name}
+                    type={field.type ?? 'text'}
+                    required={field.required ?? !isCandidateEnquiry}
+                    readOnly={field.readOnly}
+                    defaultValue={field.defaultValue}
+                  />
+                )}
+              </div>
+            ))}
+            {secondaryItemFields.length > 0 && (
+              <Fragment>
+                <div className="col-12 mt-2">
+                  <h2 className="h5 border-bottom pb-2 mb-0">
+                    {secondaryItemSectionTitle}
+                  </h2>
+                </div>
+                {secondaryInventoryItemRows.map((row, rowIndex) => (
+                  <Fragment key={row.id}>
+                    <div className="col-12">
+                      <div className="d-flex justify-content-between align-items-center">
+                        <strong>{secondaryItemSectionTitle} {rowIndex + 1}</strong>
+                        {secondaryInventoryItemRows.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger btn-sm"
+                            onClick={() =>
+                              setSecondaryInventoryItemRows((current) =>
+                                current.filter((item) => item.id !== row.id)
+                              )
+                            }
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {secondaryItemFields.map((field) =>
+                      renderDynamicField(field, row.id, 'secondaryInventoryItem')
+                    )}
+                  </Fragment>
+                ))}
+                <div className="col-12">
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary"
+                    onClick={() =>
+                      setSecondaryInventoryItemRows((current) => [
+                        ...current,
+                        { id: crypto.randomUUID() }
+                      ])
+                    }
+                  >
+                    {secondaryItemAddLabel}
+                  </button>
+                </div>
+              </Fragment>
+            )}
+            <div className="col-12">
+              <button className="btn btn-primary" type="submit" disabled={isSaving}>
+                {isSaving
+                  ? 'Sending…'
+                  : isIndentPage
+                    ? 'View'
+                    : editingRecordId
+                      ? `Update ${title}`
+                      : `Add ${title}`}
+              </button>
+              {editingRecordId && (
+                <button className="btn btn-secondary ms-2" type="button" onClick={cancelEdit}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {isIndentPage && indentReviewValues && (
+            <div
+              className="modal d-block"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="indent-review-title"
+              style={{ background: 'rgba(0,0,0,0.45)' }}
+            >
+              <div className="modal-dialog modal-lg modal-dialog-scrollable">
+                <div className="modal-content">
+                  <div className="modal-header">
+                    <h2 className="modal-title h5" id="indent-review-title">
+                      Review Indent
+                    </h2>
+                    <button
+                      type="button"
+                      className="btn-close"
+                      aria-label="Close"
+                      onClick={() => {
+                        indentConfirmedRef.current = false
+                        setIndentSubmissionStarted(false)
+                        setIndentReviewValues(null)
+                      }}
+                    />
+                  </div>
+                  <div className="modal-body">
+                    {fields.map((field) => {
+                      const value = indentReviewValues[field.name] ?? ''
+                      const displayValue = field.lookup
+                        ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.find(
+                            (option) => String(option.id) === value
+                          )?.label ?? value
+                        : value
+                      return (
+                        <p key={field.name}>
+                          <strong>{field.label}:</strong> {displayValue || '—'}
+                        </p>
+                      )
+                    })}
+                    <h3 className="h6">Item Details</h3>
+                    <table className="table table-sm table-striped">
+                      <thead>
+                        <tr>
+                          {itemFields.map((field) => (
+                            <th key={field.name}>{field.label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          try {
+                            const rows = JSON.parse(indentReviewValues.items ?? '[]') as Array<
+                              Record<string, unknown>
+                            >
+                            return rows.map((row, index) => (
+                              <tr key={index}>
+                                {itemFields.map((field) => {
+                                  const value = String(row[field.name] ?? '')
+                                  const label = field.lookup
+                                    ? (lookupOptions[`field:${field.name}`] ?? lookupOptions[field.lookup])?.find(
+                                        (option) => String(option.id) === value
+                                      )?.label ?? value
+                                    : value
+                                  return <td key={field.name}>{label || '—'}</td>
+                                })}
+                              </tr>
+                            ))
+                          } catch {
+                            return (
+                              <tr>
+                                <td colSpan={itemFields.length}>Invalid item details.</td>
+                              </tr>
+                            )
+                          }
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="modal-footer">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        indentConfirmedRef.current = false
+                        setIndentSubmissionStarted(false)
+                        setIndentReviewValues(null)
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={isSaving || indentSubmissionStarted}
+                      onClick={() => {
+                        if (indentConfirmedRef.current) return
+                        indentConfirmedRef.current = true
+                        setIndentSubmissionStarted(true)
+                        setIndentReviewValues(null)
+                        formRef.current?.requestSubmit()
+                      }}
+                    >
+                      OK / Confirm
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="table-responsive">
+              <table className="table table-striped align-middle">
+                <thead><tr>{fields.filter((field) => !field.hidden).map((field, index) => <th key={`${field.name}-${index}`} scope="col">{field.label}</th>)}{isInventoryDetailForm && <th scope="col">{itemSectionTitle}</th>}{secondaryItemFields.length > 0 && <th scope="col">{secondaryItemSectionTitle}</th>}{canEditRecords && <th scope="col">Actions</th>}</tr></thead>
+                <tbody>
+                  {records.length === 0 ? (
+                      <tr><td className="text-center text-muted py-4" colSpan={fields.filter((field) => !field.hidden).length + (isInventoryDetailForm ? 1 : 0) + (secondaryItemFields.length > 0 ? 1 : 0) + (canEditRecords ? 1 : 0)}>{isLoadingRecords ? `Loading ${title.toLowerCase()} records…` : `No ${title.toLowerCase()} records have been added.`}</td></tr>
+                  ) : records.map((record) => (
+                    <tr key={record.id}>
+                      {fields.filter((field) => !field.hidden).map((field, index) => (
+                        <td key={`${field.name}-${index}`}>
+                          {field.image && record.values[field.name]
+                            ? <img src={record.values[field.name]} alt={field.label} style={{ maxHeight: 32 }} />
+                            : field.lookup
+                            ? lookupOptions[field.lookup]?.find(
+                                (option) => String(option.id) === record.values[field.name]
+                              )?.label ?? record.values[field.name] ?? ''
+                            : record.values[field.name] ?? ''}
+                        </td>
+                      ))}
+                      {isInventoryDetailForm && (
+                        <td>
+                          {record.data &&
+                            Array.isArray(
+                            record.data[
+                              module === 'purchase' && title === 'Vendor'
+                                ? 'addresses'
+                                : 'items'
+                            ]
+                          )
+                            ? (record.data[
+                                module === 'purchase' && title === 'Vendor'
+                                  ? 'addresses'
+                                  : 'items'
+                              ] as Record<string, unknown>[]).map((item, itemIndex) => {
+                                if (typeof item !== 'object' || item === null) return null
+                                const detail = item as Record<string, unknown>
+                                const itemLabel = itemFields.find((field) => field.name === 'item')?.lookup
+                                  ? lookupOptions[itemFields.find((field) => field.name === 'item')?.lookup ?? '']?.find(
+                                      (option) => String(option.id) === String(detail.item)
+                                    )?.label ?? detail.item
+                                  : detail.item ??
+                                    [
+                                      detail.streetNumber,
+                                      detail.streetName,
+                                      detail.city,
+                                      detail.state,
+                                      detail.country,
+                                      detail.zipcode
+                                    ].filter(Boolean).join(', ')
+                                return (
+                                  <div key={`${record.id}-${itemIndex}`}>
+                                    {String(itemLabel ?? '')}
+                                    {detail.quantity !== undefined ? ` × ${String(detail.quantity)}` : ''}
+                                  </div>
+                                )
+                              })
+                            : record.values[
+                                module === 'purchase' && title === 'Vendor'
+                                  ? 'addresses'
+                                  : 'items'
+                              ] ?? ''}
+                        </td>
+                      )}
+                      {secondaryItemFields.length > 0 && (
+                        <td>
+                          {Array.isArray(record.data?.bankAccounts)
+                            ? (record.data.bankAccounts as Record<string, unknown>[]).map(
+                                (bank, bankIndex) => (
+                                  <div key={`${record.id}-bank-${bankIndex}`}>
+                                    {String(bank.bankName ?? '')}
+                                    {bank.accountNumber ? ` - ${String(bank.accountNumber)}` : ''}
+                                  </div>
+                                )
+                              )
+                            : record.values.bankAccounts ?? ''}
+                        </td>
+                      )}
+                      {canEditRecords && (
+                        <td>
+                          <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editRecord(record)}>
+                            Edit
+                          </button>
+                          {(isPurchaseRecordForm || canDeleteModuleRecord) && (
+                            <button
+                              className="btn btn-sm btn-outline-danger ms-2"
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => void (isModuleRecordForm
+                                ? deleteModuleRecordFromList(record)
+                                : deletePurchaseRecordFromList(record))}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+          </div>
+        </>
+      )}
+    </>
+  )
+
+  return embedded
+    ? content
+    : <ModulePageFrame module={module} page={title}>{content}</ModulePageFrame>
+}
+
+export default ModuleDataPage
