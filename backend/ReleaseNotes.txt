@@ -1,0 +1,6 @@
+Project O Backend:
+-------------------
+Version: 0.1.0 Dec 19, 2026
+----------------------------------------
+Added
+- Added backend release notes tracking.
