@@ -7,7 +7,7 @@ const moduleLabels: Record<ModuleId, string> = {
   ar: 'AR/CRM',
   inventory: 'Inventory',
   purchase: 'Purchase',
-  bank: 'Bank',
+  bank: 'Funds & Planning',
   'create organization': 'Create Organization',
   production: 'Production',
 }

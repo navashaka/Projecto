@@ -98,7 +98,7 @@ const menuItems = [
   },
   {
   id: 'bank',
-  label: 'Bank',
+  label: 'Funds & Planning',
   submenu: [
     { id: 'bank-account', label: 'Bank Account' },
     { id: 'cheque-range', label: 'Check Book' },

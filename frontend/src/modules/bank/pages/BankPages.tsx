@@ -115,10 +115,10 @@ export const BankModulePage = () => {
 	<section aria-labelledby="bank-module-title" className="space-y-3">
 		<header>
 			<p className="mb-1 text-sm font-semibold uppercase tracking-wide text-blue-700">
-				Bank
+				Funds &amp; Planning
 			</p>
 			<h1 id="bank-module-title" className="mb-1 text-2xl font-semibold text-slate-900">
-				Bank Forms
+				Funds &amp; Planning Forms
 			</h1>
 			<p className="mb-0 text-sm text-slate-600">
 				Expand a form to enter and submit its details. Forms can be opened independently.
