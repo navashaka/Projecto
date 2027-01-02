@@ -165,8 +165,8 @@ export const templateForms: Record<ModuleId, TemplateForm[]> = {
     { id: 'cheque-range', title: 'Check Book', headers: ['chequeImage', 'accountNumber', 'fromNumber', 'toNumber'], targetModule: 'gl', targetResource: 'cheque-ranges' },
     { id: 'od-limit', title: 'OD Limit', headers: ['accountNumber', 'odLimit', 'rateOfInterest', 'effectiveDate'], targetModule: 'gl', targetResource: 'od-limits' },
     { id: 'bank-passbook', title: 'Bank Passbook / Statement', headers: ['bankPassbook', 'date', 'transactionDate', 'referenceNumber', 'description', 'debitAmount', 'creditAmount', 'balance', 'reconciled'] },
-    { id: 'bank-receipt', title: 'Receipt', headers: ['bankPassbookId', 'receiptVoucherDate', 'bankDate', 'payerGLAccount', 'billReference', 'creditAmount', 'totalBankAmount', 'totalDebitAmount', 'description'] },
-    { id: 'bank-payment', title: 'Payment', headers: ['bankPassbookId', 'paymentVoucherDate', 'bankDate', 'recipientGLAccount', 'billReference', 'debitAmount', 'totalBankAmount', 'totalCreditAmount', 'description'] },
+    { id: 'bank-receipt', title: 'Receipt', headers: ['bankPassbookId', 'receiptVoucherDate', 'bankDate', 'payerGLAccount', 'payerCustomerId', 'payerEmployeeId', 'billReference', 'creditAmount', 'totalBankAmount', 'totalDebitAmount', 'description'] },
+    { id: 'bank-payment', title: 'Payment', headers: ['bankPassbookId', 'paymentVoucherDate', 'bankDate', 'recipientGLAccount', 'recipientCustomerId', 'recipientEmployeeId', 'billReference', 'debitAmount', 'totalBankAmount', 'totalCreditAmount', 'description'] },
     { id: 'bank-book', title: 'Bank Book', headers: ['bankPassbookId', 'voucherDate', 'voucherNumber', 'glAccount', 'description', 'debitAmount', 'creditAmount', 'balance', 'reconciled'] },
     { id: 'bank-reconciliation', title: 'Reconciliation', headers: ['bankPassbookId', 'closingBalanceBankBook', 'unreconciledFromBank', 'unreconciledFromBankBook', 'closingBalanceBank'] }
   ],

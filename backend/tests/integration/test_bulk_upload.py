@@ -5,30 +5,6 @@ from datetime import datetime, time
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy import (
-    JSON,
-    Boolean,
-    Column,
-    Computed,
-    Date,
-    DateTime,
-    Integer,
-    MetaData,
-    Numeric,
-    String,
-    Table,
-    Time,
-    create_engine,
-    func,
-    insert,
-    select,
-    update,
-)
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Session, sessionmaker
-
 from app.api.deps import get_db
 from app.api.v1.bulk_upload import router
 from app.api.v1.purchases import router as purchases_router
@@ -37,7 +13,8 @@ from app.hr.company_holidays.router import router as company_holidays_router
 from app.hr.designations.models import Designation
 from app.hr.designations.router import router as designations_router
 from app.hr.forms.models import EmployeeCodeSequence, HRFormRecord
-from app.hr.forms.router import FORM_RULES, _validate_payload, router as hr_forms_router
+from app.hr.forms.router import FORM_RULES, _validate_payload
+from app.hr.forms.router import router as hr_forms_router
 from app.hr.recruitment.models import UserEnquiry
 from app.hr.salary_details.models import SalaryDetails
 from app.hr.salary_details.router import router as salary_details_router
@@ -47,6 +24,7 @@ from app.models.purchase_invoice import (
     PurchaseQuotationComparison,
     PurchaseVendor,
 )
+from app.modules.ar.models import ARCustomer
 from app.modules.bank.models import (
     BankBook,
     BankPassbook,
@@ -56,6 +34,7 @@ from app.modules.bank.models import (
     BankReceiptItem,
     BankReconciliation,
 )
+from app.modules.bank.router import router as bank_router
 from app.modules.gl.models import (
     ContraEntry,
     CostElement,
@@ -77,6 +56,30 @@ from app.modules.production.models import (
     ProductionInputItem,
 )
 from app.modules.profile.models import Profile
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Computed,
+    Date,
+    DateTime,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    Time,
+    create_engine,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session, sessionmaker
 
 
 def create_sqlite_identity_table(engine, model) -> None:
@@ -139,6 +142,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
         HRFormRecord.__table__.create(engine)
         EmployeeCodeSequence.__table__.create(engine)
         UserEnquiry.__table__.create(engine)
+        create_sqlite_identity_table(engine, ARCustomer)
         for model in (
             PurchaseVendor,
             PurchaseAdvanceRequisition,
@@ -266,6 +270,7 @@ def client_and_session() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
 
         app = FastAPI()
         app.include_router(router, prefix="/api/v1")
+        app.include_router(bank_router, prefix="/api/v1")
         app.include_router(hr_forms_router, prefix="/api/v1")
         app.include_router(module_forms_router, prefix="/api/v1")
         app.include_router(purchases_router, prefix="/api/v1")
@@ -2381,9 +2386,19 @@ def test_each_bank_transaction_resource_persists_parent_and_lines(client_and_ses
     client, sessions = client_and_session
     with sessions() as db:
         passbook = BankPassbook(bank_name="Test Bank")
-        db.add(passbook)
+        employee = UserEnquiry(candidate_name="Bulk Employee")
+        db.add_all([passbook, employee])
+        db.flush()
+        db.execute(
+            text(
+                "INSERT INTO hr_on_employment "
+                "(employee_refno_id, employee_code) VALUES (:employee_id, :code)"
+            ),
+            {"employee_id": employee.id, "code": "BULK-EMP-1"},
+        )
         db.commit()
         passbook_id = passbook.id
+        employee_id = employee.id
 
     rows = [
         {
@@ -2420,6 +2435,7 @@ def test_each_bank_transaction_resource_persists_parent_and_lines(client_and_ses
             },
             "line_payload": {
                 "recipient_gl_account": "Payable",
+                "recipient_employee_id": employee_id,
                 "bill_reference": "BILL-1",
                 "debit_amount": 15,
             },
@@ -2439,6 +2455,145 @@ def test_each_bank_transaction_resource_persists_parent_and_lines(client_and_ses
         assert payments[0].bank_passbook_id == passbook_id
         assert payment_items[0].payment_id == payments[0].id
         assert payment_items[0].debit_amount == 15
+        assert payment_items[0].recipient_employee_id == employee_id
+
+
+def test_bank_party_lookup_and_receipt_payment_references(client_and_session) -> None:
+    client, sessions = client_and_session
+    with sessions() as db:
+        customer = ARCustomer(
+            customer_name="Bank Customer",
+            pan="ABCDE1234F",
+            email_id="customer@example.com",
+            contact_no="1234567890",
+            bill_to_address="1 Customer Road",
+        )
+        employee = UserEnquiry(
+            candidate_name="Bank Employee",
+            personal_email="employee@example.com",
+            phone="0987654321",
+            address="2 Employee Road",
+        )
+        candidate = UserEnquiry(candidate_name="Not Onboarded")
+        inactive_employee = UserEnquiry(
+            candidate_name="Inactive Employee",
+            is_active=False,
+        )
+        db.add_all([customer, employee, candidate, inactive_employee])
+        db.flush()
+        db.execute(
+            text(
+                "INSERT INTO hr_on_employment "
+                "(employee_refno_id, employee_code) VALUES (:employee_id, :code)"
+            ),
+            {"employee_id": employee.id, "code": "EMP-1"},
+        )
+        db.execute(
+            text(
+                "INSERT INTO hr_on_employment "
+                "(employee_refno_id, employee_code) VALUES (:employee_id, :code)"
+            ),
+            {"employee_id": inactive_employee.id, "code": "EMP-2"},
+        )
+        db.commit()
+        customer_id = customer.id
+        employee_id = employee.id
+        inactive_employee_id = inactive_employee.id
+
+    parties = client.get("/api/v1/bank/parties")
+    assert parties.status_code == 200, parties.text
+    assert {
+        (party["party_type"], party["id"], party["name"])
+        for party in parties.json()
+    } == {
+        ("customer", customer_id, "Bank Customer"),
+        ("employee", employee_id, "Bank Employee"),
+    }
+    assert client.get(
+        f"/api/v1/bank/parties/customer/{customer_id}"
+    ).json()["email"] == "customer@example.com"
+    assert client.get(
+        f"/api/v1/bank/parties/employee/{inactive_employee_id}"
+    ).status_code == 404
+
+    passbook = client.post(
+        "/api/v1/bank/passbooks",
+        json={"bank_name": "Test Bank", "credit_amount": 50},
+    )
+    assert passbook.status_code == 201, passbook.text
+    passbook_id = passbook.json()["id"]
+    receipt = client.post(
+        "/api/v1/bank/receipts",
+        json={
+            "bank_passbook_id": passbook_id,
+            "bank_name": "Test Bank",
+            "receipt_voucher_date": "2026-12-01",
+            "total_bank_amount": 50,
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+    receipt_item = client.post(
+        "/api/v1/bank/receipt-items",
+        json={
+            "receipt_id": receipt.json()["id"],
+            "payer_gl_account": "Bank Customer",
+            "payer_customer_id": customer_id,
+            "credit_amount": 50,
+        },
+    )
+    assert receipt_item.status_code == 201, receipt_item.text
+
+    payment = client.post(
+        "/api/v1/bank/payments",
+        json={
+            "bank_passbook_id": passbook_id,
+            "bank_name": "Test Bank",
+            "payment_voucher_date": "2026-12-01",
+            "total_bank_amount": 25,
+        },
+    )
+    assert payment.status_code == 201, payment.text
+    payment_item = client.post(
+        "/api/v1/bank/payment-items",
+        json={
+            "payment_id": payment.json()["id"],
+            "recipient_gl_account": "Bank Employee",
+            "recipient_employee_id": employee_id,
+            "debit_amount": 25,
+        },
+    )
+    assert payment_item.status_code == 201, payment_item.text
+
+    with sessions() as db:
+        saved_receipt = db.get(BankReceipt, receipt.json()["id"])
+        saved_receipt_item = db.get(BankReceiptItem, receipt_item.json()["id"])
+        saved_payment = db.get(BankPayment, payment.json()["id"])
+        saved_payment_item = db.get(BankPaymentItem, payment_item.json()["id"])
+        assert saved_receipt.bank_passbook_id == passbook_id
+        assert saved_receipt_item.payer_customer_id == customer_id
+        assert saved_payment.bank_passbook_id == passbook_id
+        assert saved_payment_item.recipient_employee_id == employee_id
+
+    invalid_party = client.post(
+        "/api/v1/bank/receipt-items",
+        json={
+            "receipt_id": receipt.json()["id"],
+            "payer_gl_account": "Invalid dual reference",
+            "payer_customer_id": customer_id,
+            "payer_employee_id": employee_id,
+        },
+    )
+    assert invalid_party.status_code == 422
+    inactive_party = client.post(
+        "/api/v1/bank/payment-items",
+        json={
+            "payment_id": payment.json()["id"],
+            "recipient_gl_account": "Inactive employee",
+            "recipient_employee_id": inactive_employee_id,
+            "debit_amount": 1,
+        },
+    )
+    assert inactive_party.status_code == 422
 
 
 def test_each_gl_transaction_resource_persists_details(client_and_session) -> None:

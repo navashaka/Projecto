@@ -30,6 +30,15 @@ export type BankRecord = {
   [key: string]: unknown
 }
 
+export type BankParty = {
+  party_type: 'customer' | 'employee'
+  id: number
+  name: string
+  email: string | null
+  phone: string | null
+  address: string | null
+}
+
 const unwrapError = (error: unknown): Error => {
   if (axios.isAxiosError<{ detail?: string | Array<{ msg?: string }> }>(error)) {
     const detail = error.response?.data?.detail
@@ -59,6 +68,23 @@ const resourcePath = (resource: BankResource) =>
 export const getBankRecords = (resource: BankResource) =>
   request(() =>
     bankApi.get<BankRecord[]>(resourcePath(resource)).then((response) => response.data)
+  )
+
+export const getBankParties = () =>
+  request(() =>
+    bankApi.get<BankParty[]>('/api/v1/bank/parties').then((response) => response.data)
+  )
+
+export const getBankParty = (
+  partyType: BankParty['party_type'],
+  id: number | string
+) =>
+  request(() =>
+    bankApi
+      .get<BankParty>(
+        `/api/v1/bank/parties/${encodeURIComponent(partyType)}/${encodeURIComponent(id)}`
+      )
+      .then((response) => response.data)
   )
 
 export const getBankRecord = (resource: BankResource, id: number | string) =>

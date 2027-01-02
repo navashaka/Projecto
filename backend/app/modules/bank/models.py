@@ -1,6 +1,19 @@
-from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, ForeignKey, Identity, Numeric, String, Text, text
-
 from app.core.database import Base
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    text,
+)
 
 
 class BankPassbook(Base):
@@ -61,6 +74,12 @@ class BankReceipt(Base):
 
 class BankReceiptItem(Base):
     __tablename__ = "bank_receipt_items"
+    __table_args__ = (
+        CheckConstraint(
+            "payer_customer_id IS NULL OR payer_employee_id IS NULL",
+            name="ck_bank_receipt_item_single_party",
+        ),
+    )
 
     id = Column(BigInteger, Identity(always=True), primary_key=True)
     receipt_id = Column(
@@ -69,6 +88,12 @@ class BankReceiptItem(Base):
         nullable=False,
     )
     payer_gl_account = Column(String(200), nullable=False)
+    payer_customer_id = Column(
+        BigInteger, ForeignKey("ar_customers.id", ondelete="RESTRICT"), nullable=True
+    )
+    payer_employee_id = Column(
+        Integer, ForeignKey("hr_candidate_enquiry.id", ondelete="RESTRICT"), nullable=True
+    )
     bill_reference = Column(String(200), nullable=True)
     credit_amount = Column(Numeric(15, 2), nullable=True, server_default=text("0"))
     created_at = Column(DateTime(timezone=False), nullable=True, server_default=text("CURRENT_TIMESTAMP"))
@@ -101,6 +126,12 @@ class BankPayment(Base):
 
 class BankPaymentItem(Base):
     __tablename__ = "bank_payment_items"
+    __table_args__ = (
+        CheckConstraint(
+            "recipient_customer_id IS NULL OR recipient_employee_id IS NULL",
+            name="ck_bank_payment_item_single_party",
+        ),
+    )
 
     id = Column(BigInteger, Identity(always=True), primary_key=True)
     payment_id = Column(
@@ -109,6 +140,12 @@ class BankPaymentItem(Base):
         nullable=False,
     )
     recipient_gl_account = Column(String(200), nullable=False)
+    recipient_customer_id = Column(
+        BigInteger, ForeignKey("ar_customers.id", ondelete="RESTRICT"), nullable=True
+    )
+    recipient_employee_id = Column(
+        Integer, ForeignKey("hr_candidate_enquiry.id", ondelete="RESTRICT"), nullable=True
+    )
     bill_reference = Column(String(200), nullable=True)
     debit_amount = Column(Numeric(15, 2), nullable=True, server_default=text("0"))
     created_at = Column(DateTime(timezone=False), nullable=True, server_default=text("CURRENT_TIMESTAMP"))

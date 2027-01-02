@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class BankSchema(BaseModel):
@@ -109,17 +109,33 @@ class BankReceiptRead(BankReceiptCreate):
 class BankReceiptItemCreate(BankSchema):
     receipt_id: int
     payer_gl_account: str
+    payer_customer_id: int | None = None
+    payer_employee_id: int | None = None
     bill_reference: str | None = None
     credit_amount: Decimal | None = None
     created_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_single_party_reference(self):
+        if self.payer_customer_id is not None and self.payer_employee_id is not None:
+            raise ValueError("Select either a customer or an employee, not both.")
+        return self
 
 
 class BankReceiptItemUpdate(BankSchema):
     receipt_id: int | None = None
     payer_gl_account: str | None = None
+    payer_customer_id: int | None = None
+    payer_employee_id: int | None = None
     bill_reference: str | None = None
     credit_amount: Decimal | None = None
     created_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_single_party_reference(self):
+        if self.payer_customer_id is not None and self.payer_employee_id is not None:
+            raise ValueError("Select either a customer or an employee, not both.")
+        return self
 
 
 class BankReceiptItemRead(BankReceiptItemCreate):
@@ -157,21 +173,45 @@ class BankPaymentRead(BankPaymentCreate):
 class BankPaymentItemCreate(BankSchema):
     payment_id: int
     recipient_gl_account: str
+    recipient_customer_id: int | None = None
+    recipient_employee_id: int | None = None
     bill_reference: str | None = None
     debit_amount: Decimal | None = None
     created_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_single_party_reference(self):
+        if self.recipient_customer_id is not None and self.recipient_employee_id is not None:
+            raise ValueError("Select either a customer or an employee, not both.")
+        return self
 
 
 class BankPaymentItemUpdate(BankSchema):
     payment_id: int | None = None
     recipient_gl_account: str | None = None
+    recipient_customer_id: int | None = None
+    recipient_employee_id: int | None = None
     bill_reference: str | None = None
     debit_amount: Decimal | None = None
     created_at: datetime | None = None
 
+    @model_validator(mode="after")
+    def validate_single_party_reference(self):
+        if self.recipient_customer_id is not None and self.recipient_employee_id is not None:
+            raise ValueError("Select either a customer or an employee, not both.")
+        return self
 
 class BankPaymentItemRead(BankPaymentItemCreate):
     id: int
+
+
+class BankPartyRead(BankSchema):
+    party_type: str
+    id: int
+    name: str
+    email: str | None = None
+    phone: str | None = None
+    address: str | None = None
 
 
 class BankReconciliationCreate(BankSchema):

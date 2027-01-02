@@ -212,6 +212,9 @@ const toRecord = (value: unknown): ViewRecord => {
 }
 
 const fieldValue = (record: ViewRecord, field: string) => {
+  if (field === 'bankPassbookId' && record.bank_passbook_id !== undefined) {
+    return record.bank_passbook_id
+  }
   if (field === 'bankPassbookId' && record.bank_name !== undefined) {
     return record.bank_name
   }
@@ -257,6 +260,16 @@ const numberFrom = (row: ImportRow, field: string) => {
 const requiredNumber = (row: ImportRow, field: string) => {
   if (!row[field]?.trim()) throw new Error(`${field} is required.`)
   return numberFrom(row, field)
+}
+
+const optionalPositiveId = (row: ImportRow, field: string) => {
+  const value = row[field]?.trim() ?? ''
+  if (!value) return undefined
+  const id = Number(value)
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error(`${field} must be a positive whole number.`)
+  }
+  return id
 }
 
 const employeeAddress = (row: ImportRow) =>
@@ -760,14 +773,38 @@ const prepareBankRow = async (
     return { operation: 'bank-record', resource, payload }
   }
 
-  const linePayload = resource === 'receipts'
+  const isReceipt = resource === 'receipts'
+  const customerId = optionalPositiveId(
+    row,
+    isReceipt ? 'payerCustomerId' : 'recipientCustomerId'
+  )
+  const employeeId = optionalPositiveId(
+    row,
+    isReceipt ? 'payerEmployeeId' : 'recipientEmployeeId'
+  )
+  if (customerId !== undefined && employeeId !== undefined) {
+    throw new Error('Choose either a customer ID or an employee ID, not both.')
+  }
+  const linePayload = isReceipt
     ? {
         payer_gl_account: row.payerGLAccount,
+        ...(customerId !== undefined
+          ? { payer_customer_id: customerId }
+          : {}),
+        ...(employeeId !== undefined
+          ? { payer_employee_id: employeeId }
+          : {}),
         bill_reference: row.billReference || null,
         credit_amount: requiredNumber(row, 'creditAmount')
       }
     : {
         recipient_gl_account: row.recipientGLAccount,
+        ...(customerId !== undefined
+          ? { recipient_customer_id: customerId }
+          : {}),
+        ...(employeeId !== undefined
+          ? { recipient_employee_id: employeeId }
+          : {}),
         bill_reference: row.billReference || null,
         debit_amount: requiredNumber(row, 'debitAmount')
       }
@@ -1176,6 +1213,22 @@ const TempUploadDownload = ({ module }: Props) => {
       const headers = parsedRows[0]?.map(cellToString)
 
       const expectedHeaders = selectedForm.headerLabels ?? selectedForm.headers
+      const bankPartyReferenceHeaders = module === 'bank' &&
+        selectedForm.id === 'bank-receipt'
+        ? ['payerCustomerId', 'payerEmployeeId']
+        : module === 'bank' && selectedForm.id === 'bank-payment'
+          ? ['recipientCustomerId', 'recipientEmployeeId']
+          : []
+      const legacyBankExpectedHeaders = expectedHeaders.filter(
+        (expectedHeader) => !bankPartyReferenceHeaders.includes(expectedHeader)
+      )
+      const legacyBankTransactionHeaders =
+        bankPartyReferenceHeaders.length > 0 &&
+        headers !== undefined &&
+        headers.length === legacyBankExpectedHeaders.length &&
+        headers.every(
+          (header, index) => header === legacyBankExpectedHeaders[index]
+        )
       const legacyProductionEntryHeaders = [
         'productionProduct',
         'productionDate',
@@ -1193,6 +1246,7 @@ const TempUploadDownload = ({ module }: Props) => {
       if (
         !headers ||
         (!isLegacyProductionEntry &&
+          !legacyBankTransactionHeaders &&
           (headers.length !== expectedHeaders.length ||
             headers.some((header, index) => header !== expectedHeaders[index])))
       ) {

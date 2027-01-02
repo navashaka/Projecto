@@ -6,9 +6,12 @@ import type { ModulePageField } from '../types'
 import {
   createBankRecord,
   deleteBankRecord,
+  getBankParty,
+  getBankParties,
   getBankRecord,
   getBankRecords,
   updateBankRecord,
+  type BankParty,
   type BankRecord,
   type BankResource
 } from './api'
@@ -150,6 +153,11 @@ const BankDataPage = ({
   const [selectedBank, setSelectedBank] = useState('')
   const [selectedAccount, setSelectedAccount] = useState('')
   const [isRefreshingMasters, setIsRefreshingMasters] = useState(false)
+  const [partyOptions, setPartyOptions] = useState<BankParty[]>([])
+  const [selectedPartyKey, setSelectedPartyKey] = useState('')
+  const [selectedParty, setSelectedParty] = useState<BankParty | null>(null)
+  const [isLoadingParty, setIsLoadingParty] = useState(false)
+  const partyLookupRequest = useRef(0)
   const formRef = useRef<HTMLFormElement>(null)
 
   const isBankNameSelect = resource === 'books' || resource === 'reconciliations'
@@ -219,12 +227,17 @@ const BankDataPage = ({
           needsPassbooks ? getBankRecords('passbooks') : Promise.resolve([]),
           lineResource ? getBankRecords(lineResource) : Promise.resolve([])
         ])
+        const availableParties =
+          resource === 'receipts' || resource === 'payments'
+            ? await getBankParties()
+            : []
         const masterAccounts = resource === 'passbooks'
           ? await getGLBankAccounts()
           : []
         if (cancelled) return
 
         setPassbooks(passbookRecords)
+        setPartyOptions(availableParties)
         setBankAccounts(masterAccounts)
         setRecords(bankRecords.map((record, index) => {
           const item = itemRecords.find(
@@ -313,14 +326,55 @@ const BankDataPage = ({
       values.paymentVoucherDate = transactionDate
       values.debitAmount = amount
       values.totalBankAmount = amount
+      values.totalCreditAmount = amount
     } else {
       values.receiptVoucherDate = transactionDate
       values.creditAmount = amount
       values.totalBankAmount = amount
+      values.totalDebitAmount = amount
     }
 
     fillForm(values)
-  }, [fillForm, resource, selectedPassbook])
+  }, [fillForm, passbooks, resource, selectedPassbook])
+
+  const handlePartyChange = async (value: string) => {
+    const requestId = ++partyLookupRequest.current
+    setSelectedPartyKey(value)
+    setSelectedParty(null)
+    setIsLoadingParty(false)
+    if (!value) return
+
+    const [partyType, partyId] = value.split(':')
+    if (
+      (partyType !== 'customer' && partyType !== 'employee') ||
+      !partyId ||
+      !Number.isInteger(Number(partyId))
+    ) {
+      setError('Select a valid customer or employee.')
+      return
+    }
+
+    setIsLoadingParty(true)
+    setError('')
+    try {
+      const party = await getBankParty(partyType, Number(partyId))
+      if (requestId === partyLookupRequest.current) {
+        setSelectedParty(party)
+      }
+    } catch (partyError) {
+      if (requestId === partyLookupRequest.current) {
+        setError(
+          partyError instanceof Error
+            ? `Unable to load selected party: ${partyError.message}`
+            : 'Unable to load selected party.'
+        )
+      }
+    } finally {
+      if (requestId === partyLookupRequest.current) {
+        setIsLoadingParty(false)
+      }
+    }
+  }
 
   const loadSamplePassbookEntries = async () => {
     setIsLoadingSamples(true)
@@ -353,8 +407,12 @@ const BankDataPage = ({
   }
 
   const resetForm = () => {
+    partyLookupRequest.current += 1
     formRef.current?.reset()
     setEditingId(null)
+    setSelectedPartyKey('')
+    setSelectedParty(null)
+    setIsLoadingParty(false)
   }
 
   const makePayload = (values: FormData) => {
@@ -400,7 +458,13 @@ const BankDataPage = ({
     if (resource === 'receipts') {
       return {
         receipt_id: parentId,
-        payer_gl_account: String(values.get('payerGLAccount') ?? ''),
+        payer_gl_account: selectedParty?.name ?? '',
+        payer_customer_id: selectedParty?.party_type === 'customer'
+          ? selectedParty.id
+          : null,
+        payer_employee_id: selectedParty?.party_type === 'employee'
+          ? selectedParty.id
+          : null,
         bill_reference: String(values.get('billReference') ?? ''),
         credit_amount: Number(values.get('creditAmount'))
       }
@@ -408,7 +472,13 @@ const BankDataPage = ({
     if (resource === 'payments') {
       return {
         payment_id: parentId,
-        recipient_gl_account: String(values.get('recipientGLAccount') ?? ''),
+        recipient_gl_account: selectedParty?.name ?? '',
+        recipient_customer_id: selectedParty?.party_type === 'customer'
+          ? selectedParty.id
+          : null,
+        recipient_employee_id: selectedParty?.party_type === 'employee'
+          ? selectedParty.id
+          : null,
         bill_reference: String(values.get('billReference') ?? ''),
         debit_amount: Number(values.get('debitAmount'))
       }
@@ -424,6 +494,14 @@ const BankDataPage = ({
 
     const form = event.currentTarget
     const values = new FormData(form)
+    if (
+      (resource === 'receipts' || resource === 'payments') &&
+      (!selectedParty || isLoadingParty)
+    ) {
+      setError('Select a customer or employee and wait for its details to load.')
+      setIsSaving(false)
+      return
+    }
     const payload = makePayload(values)
     const lineResource = itemResource(resource)
     try {
@@ -691,7 +769,40 @@ const BankDataPage = ({
               >
                 {field.label}
               </label>
-              {field.name === 'bankPassbook' && resource === 'passbooks' ? (
+              {(
+                field.name === 'payerGLAccount' ||
+                field.name === 'recipientGLAccount'
+              ) && (resource === 'receipts' || resource === 'payments') ? (
+                <>
+                  <select
+                    className="form-select"
+                    id={`bank-${resource}-${field.name}-${index}`}
+                    name={field.name}
+                    value={selectedPartyKey}
+                    required={field.required ?? true}
+                    onChange={(event) => void handlePartyChange(event.target.value)}
+                  >
+                    <option value="">
+                      {isLoading
+                        ? 'Loading customers and employees…'
+                        : 'Select a customer or employee'}
+                    </option>
+                    {partyOptions.map((party) => (
+                      <option
+                        key={`${party.party_type}:${party.id}`}
+                        value={`${party.party_type}:${party.id}`}
+                      >
+                        {party.party_type === 'customer' ? 'Customer' : 'Employee'} — {party.name}
+                      </option>
+                    ))}
+                  </select>
+                  {isLoadingParty && (
+                    <div className="mt-2 small text-muted" role="status">
+                      Loading party details…
+                    </div>
+                  )}
+                </>
+              ) : field.name === 'bankPassbook' && resource === 'passbooks' ? (
                 <select
                   className="form-select"
                   id={`bank-${resource}-${field.name}-${index}`}
@@ -760,7 +871,11 @@ const BankDataPage = ({
           </Fragment>
         ))}
         <div className="col-12">
-          <button className="btn btn-primary" type="submit" disabled={isSaving}>
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={isSaving || isLoadingParty}
+          >
             {isSaving ? 'Saving…' : editingId === null ? `Add ${title}` : `Update ${title}`}
           </button>
           {editingId !== null && (
